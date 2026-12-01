@@ -1,0 +1,323 @@
+import { google } from 'googleapis';
+import { errorMessage, requireEnv } from './config';
+import { clinicNow } from './time';
+
+export type LeadStatus = 'new' | 'contacted' | 'booked' | 'needs_human' | 'quiet';
+
+export type ClinicInfo = Record<string, string>;
+export interface SlotSuggestion {
+  date: string;
+  time: string;
+}
+export interface SlotRow {
+  date: string;
+  time: string;
+  status: string;
+  bookedByPhone: string;
+  bookedByName: string;
+}
+export interface LeadRow {
+  timestamp: string;
+  phone: string;
+  name: string;
+  firstMessage: string;
+  lastMessage: string;
+  status: LeadStatus;
+  notes: string;
+}
+export interface LeadFields {
+  name?: string;
+  firstMessage?: string;
+  lastMessage?: string;
+  status?: LeadStatus;
+  notes?: string;
+}
+export interface UpsertResult {
+  isNew: boolean;
+  previousStatus?: LeadStatus;
+}
+
+/** Minimal shape of the Sheets v4 values API (also used by the tests). */
+export interface SheetsApiLike {
+  spreadsheets: {
+    values: {
+      get(params: { spreadsheetId: string; range: string }): Promise<{ data: { values?: unknown[][] | null } }>;
+      update(params: {
+        spreadsheetId: string;
+        range: string;
+        valueInputOption: string;
+        requestBody: { values: unknown[][] };
+      }): Promise<unknown>;
+      append(params: {
+        spreadsheetId: string;
+        range: string;
+        valueInputOption: string;
+        insertDataOption?: string;
+        requestBody: { values: unknown[][] };
+      }): Promise<unknown>;
+    };
+  };
+}
+
+let realApi: SheetsApiLike | null = null;
+let injectedApi: SheetsApiLike | null = null;
+let clinicCache: { value: ClinicInfo; expiresAt: number } | null = null;
+
+/** Test hook: replace the API client and clear caches. */
+export function __setSheetsApiForTests(api: SheetsApiLike | null): void {
+  injectedApi = api;
+  clinicCache = null;
+  if (api === null) realApi = null;
+}
+
+function api(): SheetsApiLike {
+  if (injectedApi) return injectedApi;
+  if (!realApi) {
+    const auth = new google.auth.GoogleAuth({
+      keyFile: requireEnv('GOOGLE_SERVICE_ACCOUNT_JSON'),
+      scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+    });
+    realApi = google.sheets({ version: 'v4', auth }) as unknown as SheetsApiLike;
+  }
+  return realApi;
+}
+
+function sheetId(): string {
+  return requireEnv('SHEET_ID');
+}
+
+async function readRange(range: string): Promise<string[][]> {
+  const response = await api().spreadsheets.values.get({ spreadsheetId: sheetId(), range });
+  const values = response?.data?.values ?? [];
+  return values.map((row) => (row ?? []).map((cell) => (cell == null ? '' : String(cell))));
+}
+
+async function writeRange(range: string, values: string[][]): Promise<void> {
+  await api().spreadsheets.values.update({
+    spreadsheetId: sheetId(),
+    range,
+    valueInputOption: 'USER_ENTERED',
+    requestBody: { values },
+  });
+}
+
+async function appendRows(range: string, values: string[][]): Promise<void> {
+  await api().spreadsheets.values.append({
+    spreadsheetId: sheetId(),
+    range,
+    valueInputOption: 'USER_ENTERED',
+    insertDataOption: 'INSERT_ROWS',
+    requestBody: { values },
+  });
+}
+
+/** Serializes all sheet writes so two messages cannot double-book a slot. */
+let writeChain: Promise<unknown> = Promise.resolve();
+function withWriteLock<T>(task: () => Promise<T>): Promise<T> {
+  const result = writeChain.then(task, task);
+  writeChain = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+function asStatus(value: string | undefined): LeadStatus {
+  const allowed: LeadStatus[] = ['new', 'contacted', 'booked', 'needs_human', 'quiet'];
+  const status = String(value ?? '').trim() as LeadStatus;
+  return allowed.includes(status) ? status : 'new';
+}
+
+/** Clinic facts, cached for five minutes. Nothing about the clinic is hard-coded here. */
+export async function getClinicInfo(): Promise<ClinicInfo> {
+  if (clinicCache && clinicCache.expiresAt > Date.now()) return clinicCache.value;
+  try {
+    const rows = await readRange('Clinic!A:B');
+    const value: ClinicInfo = {};
+    for (const row of rows) {
+      const key = (row[0] ?? '').trim();
+      if (!key || key.toLowerCase() === 'key') continue;
+      value[key] = (row[1] ?? '').trim();
+    }
+    clinicCache = { value, expiresAt: Date.now() + 5 * 60 * 1000 };
+    return value;
+  } catch (err) {
+    console.error(`[Sheets] getClinicInfo failed: ${errorMessage(err)}`);
+    return clinicCache?.value ?? {};
+  }
+}
+
+/** Insert a lead if the phone is new, otherwise merge the supplied columns. */
+export async function upsertLead(
+  phone: string,
+  fields: LeadFields = {},
+): Promise<UpsertResult> {
+  return withWriteLock(async () => {
+    try {
+      const rows = await readRange('Leads!A:G');
+      const index = rows.findIndex((row) => (row[1] ?? '').trim() === phone);
+
+      if (index === -1) {
+        await appendRows('Leads!A:G', [
+          [
+            new Date().toISOString(),
+            phone,
+            fields.name ?? '',
+            fields.firstMessage ?? fields.lastMessage ?? '',
+            fields.lastMessage ?? '',
+            fields.status ?? 'new',
+            fields.notes ?? '',
+          ],
+        ]);
+        return { isNew: true };
+      }
+
+      const existing: LeadRow = {
+        timestamp: rows[index][0] ?? '',
+        phone,
+        name: rows[index][2] ?? '',
+        firstMessage: rows[index][3] ?? '',
+        lastMessage: rows[index][4] ?? '',
+        status: asStatus(rows[index][5]),
+        notes: rows[index][6] ?? '',
+      };
+
+      await writeRange(`Leads!B${index + 1}:G${index + 1}`, [
+        [
+          phone,
+          fields.name !== undefined ? fields.name : existing.name,
+          fields.firstMessage !== undefined ? fields.firstMessage : existing.firstMessage,
+          fields.lastMessage !== undefined ? fields.lastMessage : existing.lastMessage,
+          fields.status !== undefined ? fields.status : existing.status,
+          fields.notes !== undefined ? fields.notes : existing.notes,
+        ],
+      ]);
+      return { isNew: false, previousStatus: existing.status };
+    } catch (err) {
+      console.error(`[Sheets] upsertLead failed: ${errorMessage(err)}`);
+      return { isNew: false };
+    }
+  });
+}
+
+export async function getLead(phone: string): Promise<LeadRow | null> {
+  try {
+    const rows = await readRange('Leads!A:G');
+    const row = rows.find((candidate) => (candidate[1] ?? '').trim() === phone);
+    if (!row) return null;
+    return {
+      timestamp: row[0] ?? '',
+      phone,
+      name: row[2] ?? '',
+      firstMessage: row[3] ?? '',
+      lastMessage: row[4] ?? '',
+      status: asStatus(row[5]),
+      notes: row[6] ?? '',
+    };
+  } catch (err) {
+    console.error(`[Sheets] getLead failed: ${errorMessage(err)}`);
+    return null;
+  }
+}
+
+export async function getLeads(): Promise<LeadRow[]> {
+  try {
+    const rows = await readRange('Leads!A:G');
+    return rows
+      .filter((row) => (row[1] ?? '').trim() !== '' && (row[1] ?? '').trim() !== 'phone')
+      .map((row) => ({
+        timestamp: row[0] ?? '',
+        phone: (row[1] ?? '').trim(),
+        name: row[2] ?? '',
+        firstMessage: row[3] ?? '',
+        lastMessage: row[4] ?? '',
+        status: asStatus(row[5]),
+        notes: row[6] ?? '',
+      }));
+  } catch (err) {
+    console.error(`[Sheets] getLeads failed: ${errorMessage(err)}`);
+    return [];
+  }
+}
+
+/** Up to `limit` upcoming free slots, sorted by date then time. */
+export async function getFreeSlots(limit = 3): Promise<SlotSuggestion[]> {
+  try {
+    const rows = await readRange('Slots!A:E');
+    const now = clinicNow();
+    const free: SlotSuggestion[] = [];
+
+    for (const row of rows) {
+      const date = (row[0] ?? '').trim();
+      const time = (row[1] ?? '').trim();
+      const status = (row[2] ?? '').trim().toLowerCase();
+      if (status !== 'free' || !date || !time) continue;
+      if (date < now.date || (date === now.date && time <= now.time)) continue;
+      free.push({ date, time });
+    }
+
+    free.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+    return free.slice(0, Math.max(0, limit));
+  } catch (err) {
+    console.error(`[Sheets] getFreeSlots failed: ${errorMessage(err)}`);
+    return [];
+  }
+}
+
+export async function getBookedSlotsForDate(date: string): Promise<SlotRow[]> {
+  try {
+    const rows = await readRange('Slots!A:E');
+    return rows
+      .filter(
+        (row) =>
+          (row[0] ?? '').trim() === date &&
+          (row[2] ?? '').trim().toLowerCase() === 'booked',
+      )
+      .map((row) => ({
+        date: (row[0] ?? '').trim(),
+        time: (row[1] ?? '').trim(),
+        status: (row[2] ?? '').trim(),
+        bookedByPhone: (row[3] ?? '').trim(),
+        bookedByName: (row[4] ?? '').trim(),
+      }));
+  } catch (err) {
+    console.error(`[Sheets] getBookedSlotsForDate failed: ${errorMessage(err)}`);
+    return [];
+  }
+}
+
+/**
+ * "Atomic-ish" booking: under the write lock, re-read the row, confirm it is
+ * still free, write booked, then re-read to verify. Returns true only on a
+ * verified booking.
+ */
+export async function bookSlot(
+  date: string,
+  time: string,
+  phone: string,
+  name: string,
+): Promise<boolean> {
+  return withWriteLock(async () => {
+    try {
+      const rows = await readRange('Slots!A:E');
+      const index = rows.findIndex(
+        (row) => (row[0] ?? '').trim() === date && (row[1] ?? '').trim() === time,
+      );
+      if (index === -1) return false;
+      if ((rows[index][2] ?? '').trim().toLowerCase() !== 'free') return false;
+
+      const rowNumber = index + 1;
+      await writeRange(`Slots!C${rowNumber}:E${rowNumber}`, [['booked', phone, name]]);
+
+      const verification = await readRange(`Slots!A${rowNumber}:E${rowNumber}`);
+      const row = verification[0] ?? [];
+      return (
+        (row[2] ?? '').trim().toLowerCase() === 'booked' &&
+        (row[3] ?? '').trim() === phone
+      );
+    } catch (err) {
+      console.error(`[Sheets] bookSlot failed: ${errorMessage(err)}`);
+      return false;
+    }
+  });
+}

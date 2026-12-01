@@ -1,0 +1,120 @@
+# Dental Clinic WhatsApp AI Receptionist
+
+A Node.js + TypeScript service that answers patient questions from a Google Sheet, offers real available slots, books them safely, and hands urgent cases to your staff.
+
+## How it works
+
+Meta WhatsApp Cloud API → Express webhook (acknowledges immediately) → handler → Gemini (JSON decision) → Sheets/SQLite → WhatsApp reply. A write lock plus a re-read/verify step prevents two patients from booking the same slot.
+
+## Local setup
+
+1. Install Node 20+ and run `npm install`.
+2. Copy `.env.example` to `.env` and fill in every value:
+
+   | Variable | Meaning |
+   | --- | --- |
+   | `WA_VERIFY_TOKEN` | Your own secret used when Meta verifies the webhook URL. |
+   | `WA_TOKEN` | Meta WhatsApp Cloud API access token. Never commit it. |
+   | `WA_PHONE_NUMBER_ID` | WhatsApp phone number ID from the Meta app. |
+   | `GEMINI_API_KEY` | Google AI Studio API key for Gemini. |
+   | `GEMINI_MODEL` | Defaults to `gemini-2.5-flash`. |
+   | `SHEET_ID` | The ID in the Google Sheet URL. |
+   | `GOOGLE_SERVICE_ACCOUNT_JSON` | Path to the service account JSON file (default `./service-account.json`). |
+   | `STAFF_WHATSAPP` | Staff number in international digits, e.g. `919900000001`. |
+   | `CLINIC_TIMEZONE` | IANA timezone, e.g. `Asia/Kolkata`. |
+   | `PORT` | Server port, default `3000`. |
+
+3. Create the Google Sheet (below), download the service account JSON, and place it next to the project.
+4. Start the server:
+
+   ```bash
+   npm run dev
+   ```
+
+5. Build and run production output:
+
+   ```bash
+   npm run build
+   npm start
+   ```
+
+6. Run tests:
+
+   ```bash
+   npm test
+   ```
+
+## Google Sheet setup
+
+Create a Spreadsheet with exactly these three tabs (case-sensitive names).
+
+### `Clinic` — two columns: `key`, `value`
+
+| key | value |
+| --- | --- |
+| `clinic_name` | Smile Dental Clinic |
+| `address` | 123 Main Street, Bengaluru |
+| `timings` | Mon–Sat 10:00–19:00 |
+| `fees_consultation` | ₹300 |
+| `fees_cleaning` | ₹800 |
+| `fees_implant` | ₹25,000 |
+| `fees_aligner` | ₹60,000 |
+| `services` | Cleaning, Fillings, Implants, Aligners |
+| `phone` | +91 91222 22222 |
+| `staff_whatsapp` | +91 99000 00001 |
+
+These are the **only** clinic facts the bot may state. Missing facts cause the bot to hand off to staff. Values are cached for 5 minutes.
+
+### `Leads` — columns: `timestamp`, `phone`, `name`, `first_message`, `last_message`, `status`, `notes`
+
+`status` is one of `new`, `contacted`, `booked`, `needs_human`, `quiet`. The bot appends a row for a new phone number and updates the existing row afterwards.
+
+### `Slots` — columns: `date`, `time`, `status`, `booked_by_phone`, `booked_by_name`
+
+`date` is `YYYY-MM-DD`, `time` is `HH:mm` (24h), `status` is `free` or `booked`. Add more free rows to offer more slots.
+
+### Sharing the Sheet with the service account
+
+1. In Google Cloud Console, enable the **Google Sheets API** for your project.
+2. Create a **Service Account** and download its JSON key as `service-account.json`.
+3. Open that JSON file and copy the `client_email` value (it ends in `.iam.gserviceaccount.com`).
+4. Open the Spreadsheet → **Share** → paste that email → give it **Editor** access.
+5. Put the Spreadsheet ID (from its URL) into `SHEET_ID`.
+
+The daily reminder template `appointment_reminder` must be approved in Meta Business Manager. It needs two body variables: date and time.
+
+## Staff commands
+
+Send these **from `STAFF_WHATSAPP`** to the bot number:
+
+- `/bot off 919876543210` — pause the bot for that patient (their messages are stored but not answered).
+- `/bot on 919876543210` — resume the bot for that patient.
+
+Other messages from the staff number are ignored. Urgent patient messages also generate a staff summary containing the number, name, intent, reason and last three messages.
+
+## Scheduled jobs
+
+- **08:00 clinic time daily** — sends the `appointment_reminder` template for tomorrow's booked slots.
+- **09:00 clinic time Mondays** — sends a 7-day summary (new leads, messages handled, handoffs, bookings) to staff.
+
+## Deploy on Render
+
+1. Push the project to a Git repository. Do **not** commit `.env`, `service-account.json` or `*.db`.
+2. In Render, create a new **Web Service** connected to that repository.
+3. Runtime: **Node**; Build command: `npm install && npm run build`; Start command: `npm start`.
+4. Add all variables from `.env.example` under **Environment**. For the service account, either add the JSON as a Secret File and set `GOOGLE_SERVICE_ACCOUNT_JSON` to its mount path, or place the file via a secret.
+5. Use a **persistent disk** mounted at `/data` if you want message/state history to survive redeploys. Set `BOT_DB_PATH=/data/bot.db` in that case (optional; the app defaults to `./data/bot.db`).
+6. Render's free instance sleeps; use a paid instance so the cron jobs and webhook stay available. cron times use `CLINIC_TIMEZONE`, independent of Render's server region.
+
+## Webhook configuration in Meta
+
+1. In Meta for Developers → your app → **WhatsApp** → **Configuration**, set the callback URL to:
+
+   ```text
+   https://YOUR_PUBLIC_HOST/webhook
+   ```
+
+   For local testing with a tunnel this is `https://YOUR_TUNNEL_HOST/webhook` (for example `https://abc-123.ngrok-free.app/webhook`).
+
+2. Set **Verify token** to the same value as `WA_VERIFY_TOKEN` in `.env`.
+3. Subscribe to the **messages** field. `GET /webhook` handles verification; `POST /webhook` handles messages. `GET /health` returns `{ "ok": true }`.

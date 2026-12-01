@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+service-account.json
+service-account*.json
+*.db
+*.db-shm
+*.db-wal
+data/
+*.log
+.DS_Store
+coverage/
