@@ -2,8 +2,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import express, { type Request, type Response } from 'express';
 import { optionalEnv } from './config';
 import { handleMessage } from './handler';
-import { startReminders } from './reminders';
-import { startReport } from './report';
+import { sendReminders, startReminders } from './reminders';
+import { sendWeeklyReport, startReport } from './report';
 import { sendText } from './whatsapp';
 
 const NON_TEXT_REPLY = 'Please send your question as text, and our staff will follow up.';
@@ -112,6 +112,37 @@ export function createApp(): express.Express {
     res.status(200).json({ ok: true });
   });
 
+  const cronAuthorized = (req: Request): boolean => {
+    const secret = optionalEnv('CRON_SECRET', '');
+    if (!secret) return false;
+    const provided = String(req.query['token'] ?? req.header('X-Cron-Token') ?? '');
+    const a = Buffer.from(secret);
+    const b = Buffer.from(provided);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+
+  // External cron (cron-job.org) can call these to run jobs on the free plan,
+  // where the always-on node-cron timers cannot be relied upon.
+  app.get('/jobs/reminders', async (req: Request, res: Response) => {
+    if (!cronAuthorized(req)) {
+      res.sendStatus(403);
+      return;
+    }
+    console.log('[Cron] running reminders via HTTP');
+    await sendReminders();
+    res.status(200).json({ ok: true, job: 'reminders' });
+  });
+
+  app.get('/jobs/report', async (req: Request, res: Response) => {
+    if (!cronAuthorized(req)) {
+      res.sendStatus(403);
+      return;
+    }
+    console.log('[Cron] running weekly report via HTTP');
+    await sendWeeklyReport();
+    res.status(200).json({ ok: true, job: 'report' });
+  });
+
   app.get('/webhook', (req: Request, res: Response) => {
     const mode = String(req.query['hub.mode'] ?? '');
     const token = String(req.query['hub.verify_token'] ?? '');
@@ -171,8 +202,12 @@ export function createApp(): express.Express {
 const app = createApp();
 
 if (process.env.NODE_ENV !== 'test') {
-  startReminders();
-  startReport();
+  if (optionalEnv('CRON_SECRET', '')) {
+    console.log('[Cron] external mode: /jobs/* endpoints enabled, in-app timers disabled');
+  } else {
+    startReminders();
+    startReport();
+  }
   const port = Number(optionalEnv('PORT', '3000')) || 3000;
   app.listen(port, () => console.log(`[Server] listening on port ${port}`));
 }

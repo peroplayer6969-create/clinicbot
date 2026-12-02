@@ -98,14 +98,21 @@ Other messages from the staff number are ignored. Urgent patient messages also g
 - **08:00 clinic time daily** — sends the `appointment_reminder` template for tomorrow's booked slots.
 - **09:00 clinic time Mondays** — sends a 7-day summary (new leads, messages handled, handoffs, bookings) to staff.
 
+By default these run with in-app `node-cron`. On hosting plans that sleep (e.g. Render Free), set `CRON_SECRET` and call these endpoints from an external scheduler such as cron-job.org:
+
+- `GET /jobs/reminders?token=<CRON_SECRET>`
+- `GET /jobs/report?token=<CRON_SECRET>`
+
+When `CRON_SECRET` is set, the in-app timers are disabled automatically so jobs never run twice. Schedule the first URL daily at 08:00 Asia/Kolkata (02:30 UTC) and the second Mondays at 09:00 Asia/Kolkata (03:30 UTC).
+
 ## Deploy on Render
 
 1. Push the project to a Git repository. Do **not** commit `.env`, `service-account.json` or `*.db`.
 2. In Render, create a new **Web Service** connected to that repository.
 3. Runtime: **Node**; Build command: `npm install && npm run build`; Start command: `npm start`.
 4. Add all variables from `.env.example` under **Environment**. For the service account, either add the JSON as a Secret File and set `GOOGLE_SERVICE_ACCOUNT_JSON` to its mount path, or place the file via a secret.
-5. Use a **persistent disk** mounted at `/data` if you want message/state history to survive redeploys. Set `BOT_DB_PATH=/data/bot.db` in that case (optional; the app defaults to `./data/bot.db`).
-6. Render's free instance sleeps; use a paid instance so the cron jobs and webhook stay available. cron times use `CLINIC_TIMEZONE`, independent of Render's server region.
+5. A persistent disk is optional: the app creates `./data/bot.db` on startup. Without a disk, message context and `/bot on|off` pause state reset on redeploy; leads and bookings stay safe in Google Sheets. To keep them, mount a disk at `/data` and set `BOT_DB_PATH=/data/bot.db`.
+6. Render's Free plan sleeps; either upgrade to Starter so the in-app `node-cron` jobs run, or stay Free and use `CRON_SECRET` with cron-job.org calling `/jobs/reminders` and `/jobs/report`. cron times use `CLINIC_TIMEZONE`, independent of Render's server region.
 
 ## Webhook configuration in Meta
 
