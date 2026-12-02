@@ -12,7 +12,7 @@
     "selftest": "tsx scripts/selftest.ts"
   },
   "engines": {
-    "node": ">=20"
+    "node": "22.x"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
