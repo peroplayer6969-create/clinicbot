@@ -15,11 +15,16 @@ vi.mock('../src/db', () => ({
   getState: mocks.getState,
   setPaused: mocks.setPaused,
   getMessageCountSince: vi.fn(() => 0),
+  countBotRepliesSince: vi.fn(() => 0),
+  getOfferedSlots: vi.fn(() => []),
+  incrementOfftopic: vi.fn(() => 0),
+  resetOfftopic: vi.fn(),
+  saveOfferedSlots: vi.fn(),
 }));
 
 vi.mock('../src/whatsapp', () => ({
   sendText: mocks.sendText,
-  sendTemplate: vi.fn(),
+  sendTemplate: vi.fn(async () => false),
 }));
 
 vi.mock('../src/sheets', () => ({
@@ -30,9 +35,14 @@ vi.mock('../src/sheets', () => ({
   getClinicInfo: vi.fn(() => ({})),
   getBookedSlotsForDate: vi.fn(() => []),
   getLeads: vi.fn(() => []),
+  normalizeSlotDate: (value: string) => String(value ?? '').trim(),
+  normalizeSlotTime: (value: string) => String(value ?? '').trim(),
 }));
 
-vi.mock('../src/ai', () => ({ generateDecision: mocks.generateDecision }));
+vi.mock('../src/ai', () => ({
+  detectEmergency: (value: string) => /\b(pain|bleeding|swelling|fever|accident|emergency)\b/i.test(value),
+  generateDecision: mocks.generateDecision,
+}));
 
 import { handleMessage } from '../src/handler';
 

@@ -1,0 +1,127 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  sendText: vi.fn(),
+  sendTemplate: vi.fn(),
+  setPaused: vi.fn(),
+  countBotRepliesSince: vi.fn(),
+  getOfferedSlots: vi.fn(),
+  generateDecision: vi.fn(),
+  handleMessage: vi.fn(),
+  markMessageProcessed: vi.fn(),
+  bookSlot: vi.fn(),
+}));
+
+vi.mock('../src/db', () => ({
+  addMessage: vi.fn(),
+  getRecent: vi.fn(() => []),
+  getState: vi.fn(() => ({ bot_paused: false })),
+  setPaused: mocks.setPaused,
+  getMessageCountSince: vi.fn(() => 0),
+  countBotRepliesSince: mocks.countBotRepliesSince,
+  getOfferedSlots: mocks.getOfferedSlots,
+  incrementOfftopic: vi.fn(() => 0),
+  resetOfftopic: vi.fn(),
+  saveOfferedSlots: vi.fn(),
+  markMessageProcessed: mocks.markMessageProcessed,
+}));
+
+vi.mock('../src/whatsapp', () => ({
+  sendText: mocks.sendText,
+  sendTemplate: mocks.sendTemplate,
+}));
+
+vi.mock('../src/sheets', () => ({
+  upsertLead: vi.fn(async () => ({ isNew: false, previousStatus: 'contacted' })),
+  getLead: vi.fn(async () => null),
+  bookSlot: mocks.bookSlot,
+  getFreeSlots: vi.fn(async () => []),
+  getClinicInfo: vi.fn(async () => ({ phone: '912222222222' })),
+  getBookedSlotsForDate: vi.fn(async () => []),
+  getLeads: vi.fn(async () => []),
+  normalizeSlotDate: (value: string) => String(value ?? '').trim(),
+  normalizeSlotTime: (value: string) => String(value ?? '').trim(),
+}));
+
+vi.mock('../src/ai', () => ({
+  detectEmergency: (value: string) => /\b(pain|bleeding|swelling|fever|accident|emergency)\b/i.test(value),
+  generateDecision: mocks.generateDecision,
+}));
+
+import * as handler from '../src/handler';
+import { processWebhook } from '../src/index';
+
+const handleMessage = handler.handleMessage;
+
+const PHONE = '919876543210';
+
+describe('production guards', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(handler, 'handleMessage').mockImplementation(mocks.handleMessage as never);
+    mocks.sendText.mockResolvedValue(true);
+    mocks.sendTemplate.mockResolvedValue(false);
+    mocks.countBotRepliesSince.mockReturnValue(0);
+    mocks.getOfferedSlots.mockReturnValue([]);
+    mocks.markMessageProcessed.mockReturnValue(false);
+    mocks.generateDecision.mockResolvedValue({
+      reply: 'Hello!',
+      needsHuman: false,
+      intent: 'faq',
+      booking: null,
+    });
+  });
+
+  it('pauses a chatterbox after too many replies', async () => {
+    mocks.countBotRepliesSince.mockReturnValue(15);
+
+    await handleMessage({ from: PHONE, text: 'again' });
+
+    expect(mocks.setPaused).toHaveBeenCalledWith(PHONE, true);
+    expect(mocks.sendText).toHaveBeenCalledWith(
+      PHONE,
+      expect.stringContaining('call us directly'),
+    );
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+  });
+
+  it('does not book an ambiguous confirmation', async () => {
+    mocks.getOfferedSlots.mockReturnValue([{ date: '2027-01-10', time: '11:00' }]);
+    mocks.generateDecision.mockResolvedValue({
+      reply: 'OK',
+      needsHuman: false,
+      intent: 'booking',
+      booking: { date: '2027-01-10', time: '10:00', name: 'A' },
+    });
+
+    await handleMessage({ from: PHONE, text: 'yes' });
+
+    expect(mocks.bookSlot).not.toHaveBeenCalled();
+    expect(String(mocks.sendText.mock.calls[0][1])).toContain('Which time');
+  });
+
+  it('silently ignores reactions and stickers', async () => {
+    const payload = {
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                messages: [
+                  { id: 'wamid.reaction', from: PHONE, type: 'reaction' },
+                  { id: 'wamid.sticker', from: PHONE, type: 'sticker' },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    await processWebhook(payload);
+
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.handleMessage).not.toHaveBeenCalled();
+  });
+});

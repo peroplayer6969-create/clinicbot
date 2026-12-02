@@ -147,6 +147,22 @@ function asStatus(value: string | undefined): LeadStatus {
   return allowed.includes(status) ? status : 'new';
 }
 
+/** Normalise YYYY-M-D to zero-padded YYYY-MM-DD so sorting and matching work. */
+export function normalizeSlotDate(value: string): string {
+  const date = String(value ?? '').trim();
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(date);
+  if (match) return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+  return date;
+}
+
+/** Normalise H:mm to zero-padded HH:mm. */
+export function normalizeSlotTime(value: string): string {
+  const time = String(value ?? '').trim();
+  const match = /^(\d{1,2}):(\d{2})$/.exec(time);
+  if (match) return `${match[1].padStart(2, '0')}:${match[2]}`;
+  return time;
+}
+
 /** Clinic facts, cached for five minutes. Nothing about the clinic is hard-coded here. */
 export async function getClinicInfo(): Promise<ClinicInfo> {
   if (clinicCache && clinicCache.expiresAt > Date.now()) return clinicCache.value;
@@ -263,15 +279,16 @@ export async function getLeads(): Promise<LeadRow[]> {
 export async function getFreeSlots(limit = 3): Promise<SlotSuggestion[]> {
   try {
     const rows = await readRange('Slots!A:E');
-    const now = clinicNow();
+    // Ignore anything starting within the next 30 minutes.
+    const cutoff = clinicNow(new Date(Date.now() + 30 * 60 * 1000));
     const free: SlotSuggestion[] = [];
 
     for (const row of rows) {
-      const date = (row[0] ?? '').trim();
-      const time = (row[1] ?? '').trim();
+      const date = normalizeSlotDate(row[0] ?? '');
+      const time = normalizeSlotTime(row[1] ?? '');
       const status = (row[2] ?? '').trim().toLowerCase();
       if (status !== 'free' || !date || !time) continue;
-      if (date < now.date || (date === now.date && time <= now.time)) continue;
+      if (date < cutoff.date || (date === cutoff.date && time <= cutoff.time)) continue;
       free.push({ date, time });
     }
 
@@ -285,16 +302,17 @@ export async function getFreeSlots(limit = 3): Promise<SlotSuggestion[]> {
 
 export async function getBookedSlotsForDate(date: string): Promise<SlotRow[]> {
   try {
+    const wanted = normalizeSlotDate(date);
     const rows = await readRange('Slots!A:E');
     return rows
       .filter(
         (row) =>
-          (row[0] ?? '').trim() === date &&
+          normalizeSlotDate(row[0] ?? '') === wanted &&
           (row[2] ?? '').trim().toLowerCase() === 'booked',
       )
       .map((row) => ({
-        date: (row[0] ?? '').trim(),
-        time: (row[1] ?? '').trim(),
+        date: normalizeSlotDate(row[0] ?? ''),
+        time: normalizeSlotTime(row[1] ?? ''),
         status: (row[2] ?? '').trim(),
         bookedByPhone: (row[3] ?? '').trim(),
         bookedByName: (row[4] ?? '').trim(),
@@ -316,12 +334,16 @@ export async function bookSlot(
   phone: string,
   name: string,
 ): Promise<boolean> {
-  return withSlotLock(`${date}|${time}`, () =>
+  const wantedDate = normalizeSlotDate(date);
+  const wantedTime = normalizeSlotTime(time);
+  return withSlotLock(`${wantedDate}|${wantedTime}`, () =>
     withWriteLock(async () => {
       try {
         const rows = await readRange('Slots!A:E');
         const index = rows.findIndex(
-          (row) => (row[0] ?? '').trim() === date && (row[1] ?? '').trim() === time,
+          (row) =>
+            normalizeSlotDate(row[0] ?? '') === wantedDate &&
+            normalizeSlotTime(row[1] ?? '') === wantedTime,
         );
         if (index === -1) return false;
         if ((rows[index][2] ?? '').trim().toLowerCase() !== 'free') return false;

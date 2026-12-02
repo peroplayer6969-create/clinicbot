@@ -16,6 +16,7 @@ Meta WhatsApp Cloud API → Express webhook (acknowledges immediately) → handl
    | `WA_VERIFY_TOKEN` | Your own secret used when Meta verifies the webhook URL. |
    | `WA_TOKEN` | Meta WhatsApp Cloud API access token. Never commit it. |
    | `WA_APP_SECRET` | Meta app secret. When set, every POST webhook must carry a valid `X-Hub-Signature-256` header; requests with a bad signature are rejected with 403. |
+   | `STAFF_HANDOFF_TEMPLATE` | Approved utility template for staff handoffs (default `staff_handoff_alert`). It needs 3 text variables: phone, name, reason. |
    | `WA_PHONE_NUMBER_ID` | WhatsApp phone number ID from the Meta app. |
    | `GEMINI_API_KEY` | Google AI Studio API key for Gemini. |
    | `GEMINI_MODEL` | Defaults to `gemini-2.5-flash`. |
@@ -92,6 +93,18 @@ Send these **from `STAFF_WHATSAPP`** to the bot number:
 - `/bot on 919876543210` — resume the bot for that patient.
 
 Other messages from the staff number are ignored. Urgent patient messages also generate a staff summary containing the number, name, intent, reason and last three messages.
+
+## Production guards
+
+The bot includes several safety limits:
+
+- Max **15 bot replies per 24 hours** and **5 per minute** per phone. When hit, it replies once with the clinic phone number and pauses that phone.
+- Incoming messages are bundled for **3 seconds** per phone so quick bursts get one answer.
+- Each WhatsApp `message.id` is stored; duplicate webhook deliveries are ignored.
+- Reactions, stickers, locations, buttons and other system events are silently ignored. Only text questions and images/audio/video/documents are handled.
+- Slots are only offered if they start at least **30 minutes** from now (clinic time). Dates like `2026-12-3` are normalised to `2026-12-03`.
+- Prompts are capped at 500 characters and replies at 200 tokens. After 2 off-topic or prompt-injection attempts, the phone is paused and staff are alerted.
+- A confirmed booking must match a slot the bot actually offered. Ambiguous replies like "yes" are met with a clarifying question.
 
 ## Scheduled jobs
 

@@ -11,6 +11,10 @@ export interface RecentMessage {
 export interface BotState {
   bot_paused: boolean;
 }
+export interface SlotSuggestion {
+  date: string;
+  time: string;
+}
 
 let instance: Database.Database | null = null;
 
@@ -30,11 +34,27 @@ function getDb(): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS idx_messages_phone ON messages(phone, id);
     CREATE TABLE IF NOT EXISTS state (
+      phone         TEXT PRIMARY KEY,
+      bot_paused    INTEGER NOT NULL DEFAULT 0,
+      offtopic_count INTEGER NOT NULL DEFAULT 0,
+      updated_at    TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS processed_messages (
+      message_id TEXT PRIMARY KEY,
+      phone      TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS offers (
       phone      TEXT PRIMARY KEY,
-      bot_paused INTEGER NOT NULL DEFAULT 0,
-      updated_at TEXT NOT NULL
+      slots      TEXT NOT NULL,
+      created_at TEXT NOT NULL
     );
   `);
+  try {
+    db.exec('ALTER TABLE state ADD COLUMN offtopic_count INTEGER NOT NULL DEFAULT 0');
+  } catch {
+    // Column already exists on fresh databases.
+  }
   instance = db;
   return db;
 }
@@ -105,5 +125,101 @@ export function setPaused(phone: string, paused: boolean): void {
       .run(phone, paused ? 1 : 0, new Date().toISOString());
   } catch (err) {
     console.error(`[DB] setPaused failed: ${errorMessage(err)}`);
+  }
+}
+
+/** Returns true when this WhatsApp message id has already been processed. */
+export function markMessageProcessed(id: string, phone: string): boolean {
+  try {
+    const result = getDb()
+      .prepare(
+        'INSERT OR IGNORE INTO processed_messages (message_id, phone, created_at) VALUES (?, ?, ?)',
+      )
+      .run(id, phone, new Date().toISOString());
+    return result.changes === 0;
+  } catch (err) {
+    console.error(`[DB] markMessageProcessed failed: ${errorMessage(err)}`);
+    return false;
+  }
+}
+
+export function countBotRepliesSince(phone: string, iso: string): number {
+  try {
+    const row = getDb()
+      .prepare(
+        "SELECT COUNT(*) AS count FROM messages WHERE phone = ? AND role = 'assistant' AND created_at >= ?",
+      )
+      .get(phone, iso) as { count: number };
+    return Number(row?.count ?? 0);
+  } catch (err) {
+    console.error(`[DB] countBotRepliesSince failed: ${errorMessage(err)}`);
+    return 0;
+  }
+}
+
+export function getOfftopicCount(phone: string): number {
+  try {
+    const row = getDb()
+      .prepare('SELECT offtopic_count FROM state WHERE phone = ?')
+      .get(phone) as { offtopic_count: number } | undefined;
+    return Number(row?.offtopic_count ?? 0);
+  } catch (err) {
+    console.error(`[DB] getOfftopicCount failed: ${errorMessage(err)}`);
+    return 0;
+  }
+}
+
+export function incrementOfftopic(phone: string): number {
+  try {
+    getDb()
+      .prepare(
+        `INSERT INTO state (phone, bot_paused, offtopic_count, updated_at) VALUES (?, 0, 1, ?)
+         ON CONFLICT(phone) DO UPDATE SET offtopic_count = state.offtopic_count + 1, updated_at = excluded.updated_at`,
+      )
+      .run(phone, new Date().toISOString());
+    return getOfftopicCount(phone);
+  } catch (err) {
+    console.error(`[DB] incrementOfftopic failed: ${errorMessage(err)}`);
+    return 0;
+  }
+}
+
+export function resetOfftopic(phone: string): void {
+  try {
+    getDb()
+      .prepare('UPDATE state SET offtopic_count = 0, updated_at = ? WHERE phone = ?')
+      .run(new Date().toISOString(), phone);
+  } catch (err) {
+    console.error(`[DB] resetOfftopic failed: ${errorMessage(err)}`);
+  }
+}
+
+export function saveOfferedSlots(phone: string, slots: SlotSuggestion[]): void {
+  try {
+    getDb()
+      .prepare(
+        `INSERT INTO offers (phone, slots, created_at) VALUES (?, ?, ?)
+         ON CONFLICT(phone) DO UPDATE SET slots = excluded.slots, created_at = excluded.created_at`,
+      )
+      .run(phone, JSON.stringify(slots), new Date().toISOString());
+  } catch (err) {
+    console.error(`[DB] saveOfferedSlots failed: ${errorMessage(err)}`);
+  }
+}
+
+export function getOfferedSlots(phone: string): SlotSuggestion[] {
+  try {
+    const row = getDb()
+      .prepare('SELECT slots FROM offers WHERE phone = ?')
+      .get(phone) as { slots: string } | undefined;
+    const parsed: unknown = JSON.parse(row?.slots ?? '[]');
+    return Array.isArray(parsed)
+      ? (parsed as SlotSuggestion[]).filter(
+          (slot) => slot && typeof slot.date === 'string' && typeof slot.time === 'string',
+        )
+      : [];
+  } catch (err) {
+    console.error(`[DB] getOfferedSlots failed: ${errorMessage(err)}`);
+    return [];
   }
 }

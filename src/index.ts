@@ -1,7 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import express, { type Request, type Response } from 'express';
-import { optionalEnv } from './config';
-import { handleMessage } from './handler';
+import { optionalEnv, staffWhatsapp } from './config';
+import { handleMessage, normalizePhone } from './handler';
+import { markMessageProcessed } from './db';
 import { sendReminders, startReminders } from './reminders';
 import { sendWeeklyReport, startReport } from './report';
 import { sendText } from './whatsapp';
@@ -15,6 +16,39 @@ function truncate(value: unknown, max = 2000): string {
 
 function errorStack(err: unknown): string {
   return err instanceof Error ? err.stack ?? err.message : String(err);
+}
+
+interface PendingText {
+  texts: string[];
+  timer: NodeJS.Timeout | null;
+}
+const pendingByPhone = new Map<string, PendingText>();
+
+/** Bundle quick bursts from the same phone into one AI call after 3 seconds. */
+function enqueueText(from: string, text: string): void {
+  const phone = normalizePhone(from);
+  const staff = normalizePhone(staffWhatsapp());
+  if ((staff && phone === staff) || /^\/bot\b/i.test(text)) {
+    void handleMessage({ from, text }).catch((err: unknown) => {
+      console.error(`[Webhook] command failed:\n${errorStack(err)}`);
+    });
+    return;
+  }
+
+  let pending = pendingByPhone.get(phone);
+  if (!pending) {
+    pending = { texts: [], timer: null };
+    pendingByPhone.set(phone, pending);
+  }
+  pending.texts.push(text);
+  if (pending.timer) clearTimeout(pending.timer);
+  pending.timer = setTimeout(() => {
+    pendingByPhone.delete(phone);
+    const combined = pending?.texts.join('\n') ?? '';
+    void handleMessage({ from, text: combined }).catch((err: unknown) => {
+      console.error(`[Webhook] queued message failed:\n${errorStack(err)}`);
+    });
+  }, 3000);
 }
 
 type RawBodyRequest = Request & { rawBody?: Buffer };
@@ -31,6 +65,7 @@ export function signatureIsValid(secret: string, rawBody: Buffer, header: string
 }
 
 interface WAMessage {
+  id?: string;
   from?: string;
   type?: string;
   text?: { body?: string };
@@ -70,18 +105,25 @@ export async function processWebhook(body: unknown): Promise<void> {
       for (const message of messages) {
         if (!message || typeof message !== 'object') continue;
         const from = typeof message.from === 'string' ? message.from.trim() : '';
-        console.log(
-          `[Webhook] MESSAGE FOUND type=${String(message.type ?? '(none)')} sender=${from || '(none)'}`,
-        );
-        if (!from) continue;
+        const type = String(message.type ?? '(none)');
+        const id = typeof message.id === 'string' ? message.id : '';
+        console.log(`[Webhook] MESSAGE FOUND type=${type} sender=${from || '(none)'}`);
+        if (!from) continue; // statuses
 
-        if (message.type === 'text') {
+        if (id && markMessageProcessed(id, normalizePhone(from))) {
+          console.log(`[Webhook] duplicate message ignored: ${id}`);
+          continue;
+        }
+
+        if (type === 'text') {
           const text = typeof message.text?.body === 'string' ? message.text.body.trim() : '';
           if (!text) continue;
-          await handleMessage({ from, text });
-        } else {
-          // Image, audio, video, document, location, etc.
+          enqueueText(from, text);
+        } else if (['image', 'audio', 'video', 'document'].includes(type)) {
           await sendText(from, NON_TEXT_REPLY);
+        } else {
+          // reactions, stickers, locations, interactive, buttons, system events
+          console.log(`[Webhook] ignored non-question type: ${type}`);
         }
       }
     }

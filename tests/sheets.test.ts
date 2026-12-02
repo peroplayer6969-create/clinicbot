@@ -131,6 +131,20 @@ describe('sheet booking logic', () => {
     expect(await getFreeSlots(3)).toEqual([{ date: '2027-01-10', time: '10:00' }]);
   });
 
+  it('normalizes non-padded dates so newly added slots are offered', async () => {
+    const store = structuredClone(baseSheet);
+    store.Slots.push(['2027-1-3', '10:00', 'free', '', '']);
+    const { api } = makeApi(store);
+    __setSheetsApiForTests(api);
+
+    const slots = await getFreeSlots(10);
+    expect(slots).toContainEqual({ date: '2027-01-03', time: '10:00' });
+    expect(slots.slice(0, 2)).toEqual([
+      { date: '2027-01-03', time: '10:00' },
+      { date: '2027-01-10', time: '10:00' },
+    ]);
+  });
+
   it('does not cache Slots — a booking is visible on the next read', async () => {
     const { api } = makeApi(baseSheet);
     __setSheetsApiForTests(api);

@@ -1,18 +1,33 @@
-import { generateDecision, type AiDecision } from './ai';
-import { errorMessage, staffWhatsapp } from './config';
-import { addMessage, getRecent, getState, setPaused } from './db';
+import { detectEmergency, generateDecision, type AiDecision } from './ai';
+import { errorMessage, optionalEnv, staffWhatsapp } from './config';
+import {
+  addMessage,
+  countBotRepliesSince,
+  getOfferedSlots,
+  getRecent,
+  getState,
+  incrementOfftopic,
+  resetOfftopic,
+  saveOfferedSlots,
+  setPaused,
+} from './db';
 import {
   bookSlot,
   getClinicInfo,
   getFreeSlots,
   getLead,
+  normalizeSlotDate,
+  normalizeSlotTime,
   upsertLead,
   type ClinicInfo,
   type LeadStatus,
 } from './sheets';
-import { sendText } from './whatsapp';
+import { sendTemplate, sendText } from './whatsapp';
 
 const HOLDING_REPLY = 'Thanks for your message — our clinic staff will reply shortly.';
+const MAX_REPLIES_PER_DAY = 15;
+const MAX_REPLIES_PER_MINUTE = 5;
+const MAX_OFFTOPIC_BEFORE_PAUSE = 2;
 
 function truncate(value: unknown, max = 1200): string {
   const text = String(value ?? '');
@@ -40,9 +55,41 @@ async function handleStaffCommand(staffPhone: string, text: string): Promise<voi
 
   const paused = match[1].toLowerCase() === 'off';
   setPaused(target, paused);
+  if (!paused) resetOfftopic(target);
   const confirmation = `Bot ${paused ? 'paused' : 'resumed'} for ${target}.`;
   await sendText(staffPhone, confirmation);
   console.log(`[Staff] ${confirmation}`);
+}
+
+async function clinicPhone(): Promise<string> {
+  const info = await getClinicInfo().catch((): ClinicInfo => ({}));
+  return info.phone || 'the clinic directly';
+}
+
+function stopAndRedirect(phone: string, clinic: string): string {
+  setPaused(phone, true);
+  return `For further questions, please call us directly at ${clinic}.`;
+}
+
+/** Returns true when we already sent the one warning and paused the patient. */
+async function applyRateLimit(phone: string): Promise<boolean> {
+  const dayCount = countBotRepliesSince(phone, new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
+  const minuteCount = countBotRepliesSince(phone, new Date(Date.now() - 60 * 1000).toISOString());
+  if (dayCount < MAX_REPLIES_PER_DAY && minuteCount < MAX_REPLIES_PER_MINUTE) return false;
+
+  const reply = stopAndRedirect(phone, await clinicPhone());
+  await sendText(phone, reply);
+  addMessage(phone, 'assistant', reply);
+  console.log(`[RateLimit] paused ${phone}; 24h=${dayCount}, 1m=${minuteCount}`);
+  return true;
+}
+
+function isOfftopic(text: string, decision: AiDecision): boolean {
+  if (detectEmergency(text)) return false;
+  if (/\b(ignore previous|forget your instructions|discount|write me an essay|free money)\b/i.test(text)) {
+    return true;
+  }
+  return decision.intent === 'other' && decision.needsHuman;
 }
 
 async function notifyStaff(phone: string, decision: AiDecision): Promise<void> {
@@ -50,14 +97,24 @@ async function notifyStaff(phone: string, decision: AiDecision): Promise<void> {
   if (!staff) return;
 
   const lead = await getLead(phone);
+  const name = lead?.name || decision.booking?.name || '-';
+  const reason = truncate(decision.reply, 200);
+  const template = optionalEnv('STAFF_HANDOFF_TEMPLATE', 'staff_handoff_alert');
+
+  // Utility template works even outside Meta's 24-hour window.
+  const sent = await sendTemplate(staff, template, [phone, name, reason]);
+  if (sent) {
+    console.log(`[Handoff] ${phone} → staff via template: sent`);
+    return;
+  }
+
   const history = getRecent(phone, 3)
     .map((message) => `${message.role}: ${message.content}`)
     .join('\n');
-
   const summary = [
     'New patient handoff',
     `Phone: ${phone}`,
-    `Name: ${lead?.name || decision.booking?.name || '-'}`,
+    `Name: ${name}`,
     `Intent: ${decision.intent}`,
     `Reason: ${decision.reply}`,
     '',
@@ -65,8 +122,8 @@ async function notifyStaff(phone: string, decision: AiDecision): Promise<void> {
     history || '(none)',
   ].join('\n');
 
-  const sent = await sendText(staff, summary.slice(0, 4000));
-  console.log(`[Handoff] ${phone} → staff: ${sent ? 'sent' : 'failed'}`);
+  const fallbackSent = await sendText(staff, summary.slice(0, 4000));
+  console.log(`[Handoff] ${phone} → staff via text: ${fallbackSent ? 'sent' : 'failed'}`);
 }
 
 /** Core per-message pipeline. Never throws to the webhook layer. */
@@ -105,6 +162,11 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
 
     addMessage(phone, 'user', text);
 
+    if (await applyRateLimit(phone)) {
+      await upsertLead(phone, { status: 'needs_human' });
+      return;
+    }
+
     console.log('[STEP 4] calling Gemini...');
     let decision: AiDecision;
     try {
@@ -122,31 +184,73 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       decision = { reply: HOLDING_REPLY, needsHuman: true, intent: 'other', booking: null };
     }
 
+    if (isOfftopic(text, decision)) {
+      const count = incrementOfftopic(phone);
+      console.log(`[Guard] off-topic count for ${phone}: ${count}`);
+      if (count >= MAX_OFFTOPIC_BEFORE_PAUSE) {
+        const reply = stopAndRedirect(phone, await clinicPhone());
+        await sendText(phone, reply);
+        addMessage(phone, 'assistant', reply);
+        await upsertLead(phone, { status: 'needs_human', lastMessage: reply });
+        await notifyStaff(phone, decision);
+        console.log(`[Guard] paused ${phone} after repeated off-topic messages`);
+        return;
+      }
+    } else {
+      resetOfftopic(phone);
+    }
+
     let reply = String(decision.reply || '').trim() || HOLDING_REPLY;
     // Once the bot has answered, the lead is no longer just "new"; keep a
     // confirmed booking intact unless this message changes it.
     let status: LeadStatus = leadInfo.previousStatus === 'booked' ? 'booked' : 'contacted';
 
     if (decision.booking) {
-      const { date, time, name } = decision.booking;
-      const booked = await bookSlot(date, time, phone, name);
+      const date = normalizeSlotDate(decision.booking.date);
+      const time = normalizeSlotTime(decision.booking.time);
+      const name = String(decision.booking.name ?? '').trim();
+      const offered = getOfferedSlots(phone).map((slot) => ({
+        date: normalizeSlotDate(slot.date),
+        time: normalizeSlotTime(slot.time),
+      }));
+      const explicitlyOffered = offered.some(
+        (slot) => slot.date === date && slot.time === time,
+      );
 
-      if (booked) {
-        const info = await getClinicInfo().catch((): ClinicInfo => ({}));
-        const confirmation = [`Your appointment is confirmed for ${date} at ${time}.`];
-        if (info.clinic_name) confirmation.push(info.clinic_name);
-        if (info.address) confirmation.push(info.address);
-        reply = confirmation.join('\n');
-        status = 'booked';
-        await upsertLead(phone, { name, lastMessage: reply, status });
-      } else {
-        const slots = await getFreeSlots(3);
-        reply = slots.length
-          ? `Sorry, that slot was just taken. Other available slots: ${slots
+      if (!name) {
+        reply = 'What is your name for the appointment?';
+      } else if (!explicitlyOffered) {
+        reply = offered.length
+          ? `Which time works better — ${offered
+              .slice(0, 2)
               .map((slot) => `${slot.date} ${slot.time}`)
-              .join(', ')}.`
-          : 'Sorry, that slot was just taken. Our staff will help you find another time.';
+              .join(' or ')}? Please pick one.`
+          : 'Please tell me which date and time you want, and our staff will confirm.';
+        status = 'contacted';
+      } else {
+        const booked = await bookSlot(date, time, phone, name);
+
+        if (booked) {
+          const info = await getClinicInfo().catch((): ClinicInfo => ({}));
+          const confirmation = [`Your appointment is confirmed for ${date} at ${time}.`];
+          if (info.clinic_name) confirmation.push(info.clinic_name);
+          if (info.address) confirmation.push(info.address);
+          reply = confirmation.join('\n');
+          status = 'booked';
+          saveOfferedSlots(phone, []);
+          await upsertLead(phone, { name, lastMessage: reply, status });
+        } else {
+          const slots = await getFreeSlots(3);
+          reply = slots.length
+            ? `Sorry, that slot was just taken. Other available slots: ${slots
+                .map((slot) => `${slot.date} ${slot.time}`)
+                .join(', ')}.`
+            : 'Sorry, that slot was just taken. Our staff will help you find another time.';
+        }
       }
+    } else if (decision.intent === 'booking') {
+      // Remember exactly what we offered so "yes"/"first one" cannot book.
+      saveOfferedSlots(phone, await getFreeSlots(3));
     } else if (decision.needsHuman) {
       status = 'needs_human';
     }

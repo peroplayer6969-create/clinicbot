@@ -8,5 +8,5 @@ process.env.GOOGLE_SERVICE_ACCOUNT_JSON ||= './service-account.json';
 process.env.STAFF_WHATSAPP ||= '919900000001';
 process.env.CLINIC_TIMEZONE ||= 'Asia/Kolkata';
 process.env.PORT ||= '3000';
-process.env.BOT_DB_PATH ||= './data/test-bot.db';
+process.env.BOT_DB_PATH ||= `./data/test-bot-${Date.now()}.db`;
 process.env.NODE_ENV = 'test';

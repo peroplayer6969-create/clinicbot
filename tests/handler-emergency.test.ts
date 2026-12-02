@@ -13,7 +13,7 @@ vi.mock('@google/genai', () => ({
 
 vi.mock('../src/whatsapp', () => ({
   sendText: mocks.sendText,
-  sendTemplate: vi.fn(),
+  sendTemplate: vi.fn(async () => false),
 }));
 
 vi.mock('../src/sheets', () => ({
@@ -28,6 +28,8 @@ vi.mock('../src/sheets', () => ({
   bookSlot: vi.fn(async () => false),
   getBookedSlotsForDate: vi.fn(async () => []),
   getLeads: vi.fn(async () => []),
+  normalizeSlotDate: (value: string) => String(value ?? '').trim(),
+  normalizeSlotTime: (value: string) => String(value ?? '').trim(),
 }));
 
 vi.mock('../src/db', () => ({
@@ -36,6 +38,11 @@ vi.mock('../src/db', () => ({
   getState: vi.fn(() => ({ bot_paused: false })),
   setPaused: vi.fn(),
   getMessageCountSince: vi.fn(() => 0),
+  countBotRepliesSince: vi.fn(() => 0),
+  getOfferedSlots: vi.fn(() => []),
+  incrementOfftopic: vi.fn(() => 0),
+  resetOfftopic: vi.fn(),
+  saveOfferedSlots: vi.fn(),
 }));
 
 import { generateDecision } from '../src/ai';
