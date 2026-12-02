@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import express, { type Request, type Response } from 'express';
 import { optionalEnv } from './config';
 import { handleMessage } from './handler';
@@ -14,6 +15,19 @@ function truncate(value: unknown, max = 2000): string {
 
 function errorStack(err: unknown): string {
   return err instanceof Error ? err.stack ?? err.message : String(err);
+}
+
+type RawBodyRequest = Request & { rawBody?: Buffer };
+
+/** HMAC-SHA256 check using the exact bytes Meta signed. */
+export function signatureIsValid(secret: string, rawBody: Buffer, header: string): boolean {
+  const expected = `sha256=${createHmac('sha256', secret).update(rawBody).digest('hex')}`;
+  const expectedBuffer = Buffer.from(expected);
+  const receivedBuffer = Buffer.from(String(header ?? ''));
+  return (
+    expectedBuffer.length === receivedBuffer.length &&
+    timingSafeEqual(expectedBuffer, receivedBuffer)
+  );
 }
 
 interface WAMessage {
@@ -76,7 +90,15 @@ export async function processWebhook(body: unknown): Promise<void> {
 
 export function createApp(): express.Express {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buffer) => {
+        // Meta signs the raw bytes, so keep them before JSON parsing.
+        (req as RawBodyRequest).rawBody = Buffer.from(buffer);
+      },
+    }),
+  );
 
   app.get('/', (_req: Request, res: Response) => {
     res.status(200).json({
@@ -104,6 +126,20 @@ export function createApp(): express.Express {
   });
 
   app.post('/webhook', (req: Request, res: Response) => {
+    const appSecret = optionalEnv('WA_APP_SECRET', '');
+    if (appSecret) {
+      const rawBody = (req as RawBodyRequest).rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
+      const signature = String(req.header('X-Hub-Signature-256') ?? '');
+      if (!signatureIsValid(appSecret, rawBody, signature)) {
+        console.warn('[Webhook] rejected: invalid or missing X-Hub-Signature-256');
+        res.sendStatus(403);
+        return;
+      }
+      console.log('[Webhook] signature: OK');
+    } else {
+      console.warn('[Webhook] WA_APP_SECRET is not set — signature verification skipped');
+    }
+
     console.log('[Webhook] WEBHOOK HIT');
     console.log(`[Webhook] RAW BODY: ${truncate(JSON.stringify(req.body))}`);
 

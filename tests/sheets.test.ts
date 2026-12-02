@@ -131,6 +131,16 @@ describe('sheet booking logic', () => {
     expect(await getFreeSlots(3)).toEqual([{ date: '2027-01-10', time: '10:00' }]);
   });
 
+  it('does not cache Slots — a booking is visible on the next read', async () => {
+    const { api } = makeApi(baseSheet);
+    __setSheetsApiForTests(api);
+
+    const slot = { date: '2027-01-10', time: '10:00' };
+    expect(await getFreeSlots(3)).toContainEqual(slot);
+    expect(await bookSlot(slot.date, slot.time, '919876543210', 'A')).toBe(true);
+    expect(await getFreeSlots(3)).not.toContainEqual(slot);
+  });
+
   it('creates a new lead and then updates the existing row', async () => {
     const { api, store } = makeApi(baseSheet);
     __setSheetsApiForTests(api);

@@ -122,6 +122,25 @@ function withWriteLock<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
+/**
+ * Per-slot mutex: bookings for different slots never block each other, while
+ * two check-and-book attempts for the SAME slot are strictly serialized.
+ */
+const slotLocks = new Map<string, Promise<unknown>>();
+function withSlotLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = slotLocks.get(key) ?? Promise.resolve();
+  const result = previous.then(task, task);
+  const settled = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  slotLocks.set(key, settled);
+  void settled.then(() => {
+    if (slotLocks.get(key) === settled) slotLocks.delete(key);
+  });
+  return result;
+}
+
 function asStatus(value: string | undefined): LeadStatus {
   const allowed: LeadStatus[] = ['new', 'contacted', 'booked', 'needs_human', 'quiet'];
   const status = String(value ?? '').trim() as LeadStatus;
@@ -297,27 +316,29 @@ export async function bookSlot(
   phone: string,
   name: string,
 ): Promise<boolean> {
-  return withWriteLock(async () => {
-    try {
-      const rows = await readRange('Slots!A:E');
-      const index = rows.findIndex(
-        (row) => (row[0] ?? '').trim() === date && (row[1] ?? '').trim() === time,
-      );
-      if (index === -1) return false;
-      if ((rows[index][2] ?? '').trim().toLowerCase() !== 'free') return false;
+  return withSlotLock(`${date}|${time}`, () =>
+    withWriteLock(async () => {
+      try {
+        const rows = await readRange('Slots!A:E');
+        const index = rows.findIndex(
+          (row) => (row[0] ?? '').trim() === date && (row[1] ?? '').trim() === time,
+        );
+        if (index === -1) return false;
+        if ((rows[index][2] ?? '').trim().toLowerCase() !== 'free') return false;
 
-      const rowNumber = index + 1;
-      await writeRange(`Slots!C${rowNumber}:E${rowNumber}`, [['booked', phone, name]]);
+        const rowNumber = index + 1;
+        await writeRange(`Slots!C${rowNumber}:E${rowNumber}`, [['booked', phone, name]]);
 
-      const verification = await readRange(`Slots!A${rowNumber}:E${rowNumber}`);
-      const row = verification[0] ?? [];
-      return (
-        (row[2] ?? '').trim().toLowerCase() === 'booked' &&
-        (row[3] ?? '').trim() === phone
-      );
-    } catch (err) {
-      console.error(`[Sheets] bookSlot failed: ${errorMessage(err)}`);
-      return false;
-    }
-  });
+        const verification = await readRange(`Slots!A${rowNumber}:E${rowNumber}`);
+        const row = verification[0] ?? [];
+        return (
+          (row[2] ?? '').trim().toLowerCase() === 'booked' &&
+          (row[3] ?? '').trim() === phone
+        );
+      } catch (err) {
+        console.error(`[Sheets] bookSlot failed: ${errorMessage(err)}`);
+        return false;
+      }
+    }),
+  );
 }

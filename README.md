@@ -15,6 +15,7 @@ Meta WhatsApp Cloud API → Express webhook (acknowledges immediately) → handl
    | --- | --- |
    | `WA_VERIFY_TOKEN` | Your own secret used when Meta verifies the webhook URL. |
    | `WA_TOKEN` | Meta WhatsApp Cloud API access token. Never commit it. |
+   | `WA_APP_SECRET` | Meta app secret. When set, every POST webhook must carry a valid `X-Hub-Signature-256` header; requests with a bad signature are rejected with 403. |
    | `WA_PHONE_NUMBER_ID` | WhatsApp phone number ID from the Meta app. |
    | `GEMINI_API_KEY` | Google AI Studio API key for Gemini. |
    | `GEMINI_MODEL` | Defaults to `gemini-2.5-flash`. |
