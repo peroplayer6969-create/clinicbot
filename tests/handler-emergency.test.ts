@@ -28,6 +28,7 @@ vi.mock('../src/sheets', () => ({
   bookSlot: vi.fn(async () => false),
   getBookedSlotsForDate: vi.fn(async () => []),
   getLeads: vi.fn(async () => []),
+  appendPetBooking: vi.fn(async () => true),
   normalizeSlotDate: (value: string) => String(value ?? '').trim(),
   normalizeSlotTime: (value: string) => String(value ?? '').trim(),
 }));
@@ -43,6 +44,9 @@ vi.mock('../src/db', () => ({
   incrementOfftopic: vi.fn(() => 0),
   resetOfftopic: vi.fn(),
   saveOfferedSlots: vi.fn(),
+  getPetDraft: vi.fn(() => null),
+  savePetDraft: vi.fn(),
+  clearPetDraft: vi.fn(),
 }));
 
 import { generateDecision } from '../src/ai';

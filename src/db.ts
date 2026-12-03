@@ -15,6 +15,17 @@ export interface SlotSuggestion {
   date: string;
   time: string;
 }
+/** Partially collected pet-booking details, kept across WhatsApp turns. */
+export interface PetDraft {
+  petParentName: string;
+  dogNameBreed: string;
+  service: string;
+  branch: string;
+  checkInDate: string;
+  checkOutDate: string;
+  notes: string;
+  confirmed: boolean;
+}
 
 let instance: Database.Database | null = null;
 
@@ -48,6 +59,11 @@ function getDb(): Database.Database {
       phone      TEXT PRIMARY KEY,
       slots      TEXT NOT NULL,
       created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS pet_drafts (
+      phone      TEXT PRIMARY KEY,
+      data       TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
   `);
   try {
@@ -221,5 +237,42 @@ export function getOfferedSlots(phone: string): SlotSuggestion[] {
   } catch (err) {
     console.error(`[DB] getOfferedSlots failed: ${errorMessage(err)}`);
     return [];
+  }
+}
+
+/** Read the partially collected pet-booking details for a phone number. */
+export function getPetDraft(phone: string): PetDraft | null {
+  try {
+    const row = getDb()
+      .prepare('SELECT data FROM pet_drafts WHERE phone = ?')
+      .get(phone) as { data: string } | undefined;
+    if (!row?.data) return null;
+    const parsed: unknown = JSON.parse(row.data);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as PetDraft;
+  } catch (err) {
+    console.error(`[DB] getPetDraft failed: ${errorMessage(err)}`);
+    return null;
+  }
+}
+
+export function savePetDraft(phone: string, draft: PetDraft): void {
+  try {
+    getDb()
+      .prepare(
+        `INSERT INTO pet_drafts (phone, data, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(phone) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+      )
+      .run(phone, JSON.stringify(draft), new Date().toISOString());
+  } catch (err) {
+    console.error(`[DB] savePetDraft failed: ${errorMessage(err)}`);
+  }
+}
+
+export function clearPetDraft(phone: string): void {
+  try {
+    getDb().prepare('DELETE FROM pet_drafts WHERE phone = ?').run(phone);
+  } catch (err) {
+    console.error(`[DB] clearPetDraft failed: ${errorMessage(err)}`);
   }
 }

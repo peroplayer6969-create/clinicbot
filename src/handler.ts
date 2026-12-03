@@ -1,17 +1,31 @@
-import { detectEmergency, generateDecision, type AiDecision } from './ai';
-import { errorMessage, optionalEnv, staffWhatsapp } from './config';
+import {
+  detectEmergency,
+  emptyPetBooking,
+  generateDecision,
+  holdingReply,
+  missingPetFields,
+  type AiDecision,
+  type PetBooking,
+} from './ai';
+import { botNiche, errorMessage, optionalEnv, staffWhatsapp } from './config';
 import {
   addMessage,
+  clearPetDraft,
   countBotRepliesSince,
   getOfferedSlots,
+  getPetDraft,
   getRecent,
   getState,
   incrementOfftopic,
   resetOfftopic,
   saveOfferedSlots,
+  savePetDraft,
   setPaused,
+  type PetDraft,
 } from './db';
+import { petPrimaryPhone } from './petBusiness';
 import {
+  appendPetBooking,
   bookSlot,
   getClinicInfo,
   getFreeSlots,
@@ -24,7 +38,6 @@ import {
 } from './sheets';
 import { sendTemplate, sendText } from './whatsapp';
 
-const HOLDING_REPLY = 'Thanks for your message — our clinic staff will reply shortly.';
 const MAX_REPLIES_PER_DAY = 15;
 const MAX_REPLIES_PER_MINUTE = 5;
 const MAX_OFFTOPIC_BEFORE_PAUSE = 2;
@@ -62,6 +75,7 @@ async function handleStaffCommand(staffPhone: string, text: string): Promise<voi
 }
 
 async function clinicPhone(): Promise<string> {
+  if (botNiche() === 'pet_boarding') return petPrimaryPhone();
   const info = await getClinicInfo().catch((): ClinicInfo => ({}));
   return info.phone || 'the clinic directly';
 }
@@ -90,6 +104,88 @@ function isOfftopic(text: string, decision: AiDecision): boolean {
     return true;
   }
   return decision.intent === 'other' && decision.needsHuman;
+}
+
+const PET_FIELD_QUESTIONS: Record<string, string> = {
+  petParentName: "What's your name (pet parent)?",
+  dogNameBreed: "What's your dog's name and breed?",
+  service:
+    'Which service do you need — day care, overnight boarding, grooming, pet taxi, training, or a birthday celebration?',
+  branch: 'Which branch do you prefer — HSR Layout or Kudlu?',
+  checkInDate: 'What check-in date works for you?',
+  checkOutDate: 'And what check-out date?',
+};
+
+function mergePetBooking(draft: PetDraft | null, incoming: PetBooking | null): PetBooking {
+  const base = { ...emptyPetBooking(), ...(draft ?? {}) } as PetBooking;
+  if (!incoming) return base;
+  const pick = (value: string, previous: string): string =>
+    String(value ?? '').trim() ? String(value).trim() : previous;
+  return {
+    petParentName: pick(incoming.petParentName, base.petParentName),
+    dogNameBreed: pick(incoming.dogNameBreed, base.dogNameBreed),
+    service: pick(incoming.service, base.service),
+    branch: pick(incoming.branch, base.branch),
+    checkInDate: pick(incoming.checkInDate, base.checkInDate),
+    checkOutDate: pick(incoming.checkOutDate, base.checkOutDate),
+    notes: pick(incoming.notes, base.notes),
+    confirmed: incoming.confirmed || base.confirmed,
+  };
+}
+
+/**
+ * PET_BOARDING_MODE: collect booking details over turns, then append a row to
+ * the Bookings tab once the parent confirms. Clinic booking code is untouched.
+ */
+async function processPetFlow(
+  phone: string,
+  decision: AiDecision,
+): Promise<{ reply: string; status: LeadStatus } | null> {
+  const merged = mergePetBooking(getPetDraft(phone), decision.petBooking);
+  if (!decision.petBooking && !getPetDraft(phone)) return null;
+
+  const missing = missingPetFields(merged);
+  if (missing.length) {
+    savePetDraft(phone, { ...merged, confirmed: false });
+    return {
+      reply: PET_FIELD_QUESTIONS[missing[0]] ?? 'Could you tell me a bit more?',
+      status: 'contacted',
+    };
+  }
+
+  if (!merged.confirmed) {
+    savePetDraft(phone, merged);
+    return { reply: decision.reply || 'Shall I go ahead and book this for you?', status: 'contacted' };
+  }
+
+  const written = await appendPetBooking({
+    timestamp: new Date().toISOString(),
+    petParentName: merged.petParentName,
+    whatsappNumber: phone,
+    dogNameBreed: merged.dogNameBreed,
+    service: merged.service,
+    branch: merged.branch,
+    checkInDate: merged.checkInDate,
+    checkOutDate: merged.checkOutDate,
+    notes: merged.notes,
+  });
+
+  if (!written) {
+    return {
+      reply: 'Your booking could not be saved just now. Our team will confirm it shortly.',
+      status: 'needs_human',
+    };
+  }
+
+  clearPetDraft(phone);
+  const parts = [
+    "You're all set!",
+    `${merged.service} for ${merged.dogNameBreed} at ${merged.branch}, check-in ${merged.checkInDate}${
+      merged.checkOutDate ? `, check-out ${merged.checkOutDate}` : ''
+    }.`,
+    'We will send you a confirmation shortly. Woof!',
+  ];
+  return { reply: parts.join(' '), status: 'booked' };
 }
 
 async function notifyStaff(phone: string, decision: AiDecision): Promise<void> {
@@ -181,7 +277,13 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       });
     } catch (err) {
       console.error(`[STEP 4] Gemini call ERROR: ${errorMessage(err)}`);
-      decision = { reply: HOLDING_REPLY, needsHuman: true, intent: 'other', booking: null };
+      decision = {
+        reply: holdingReply(),
+        needsHuman: true,
+        intent: 'other',
+        booking: null,
+        petBooking: null,
+      };
     }
 
     if (isOfftopic(text, decision)) {
@@ -200,12 +302,20 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       resetOfftopic(phone);
     }
 
-    let reply = String(decision.reply || '').trim() || HOLDING_REPLY;
+    let reply = String(decision.reply || '').trim() || holdingReply();
     // Once the bot has answered, the lead is no longer just "new"; keep a
     // confirmed booking intact unless this message changes it.
     let status: LeadStatus = leadInfo.previousStatus === 'booked' ? 'booked' : 'contacted';
 
-    if (decision.booking) {
+    if (botNiche() === 'pet_boarding') {
+      const petResult = await processPetFlow(phone, decision);
+      if (petResult) {
+        reply = petResult.reply;
+        status = petResult.status;
+      } else if (decision.needsHuman) {
+        status = 'needs_human';
+      }
+    } else if (decision.booking) {
       const date = normalizeSlotDate(decision.booking.date);
       const time = normalizeSlotTime(decision.booking.time);
       const name = String(decision.booking.name ?? '').trim();

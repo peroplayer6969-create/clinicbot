@@ -1,10 +1,27 @@
-# Dental Clinic WhatsApp AI Receptionist
+# WhatsApp AI Receptionist (dental clinic + pet boarding)
 
-A Node.js + TypeScript service that answers patient questions from a Google Sheet, offers real available slots, books them safely, and hands urgent cases to your staff.
+A Node.js + TypeScript service that answers questions, books appointments, and hands urgent cases to staff. It has two personas selected by `BOT_NICHE`:
+
+- `pet_boarding` **(default)** — "Second Home Dog Boarding And Grooming", a warm pet-care concierge that collects booking details across turns and writes them to a `Bookings` tab.
+- `clinic` — the original dental-clinic receptionist, kept intact. Set `BOT_NICHE=clinic` to switch back any time.
+
+No clinic code was deleted. The clinic persona is marked with `// [CLINIC_MODE_BACKUP]` in `src/ai.ts`.
 
 ## How it works
 
 Meta WhatsApp Cloud API → Express webhook (acknowledges immediately) → handler → Gemini (JSON decision) → Sheets/SQLite → WhatsApp reply. A write lock plus a re-read/verify step prevents two patients from booking the same slot.
+
+## Pet-boarding mode (`BOT_NICHE=pet_boarding`)
+
+The business facts (branches, prices, services) live in `src/petBusiness.ts`. The bot collects these details naturally across turns: Pet Parent Name, Dog Name & Breed, Service, Preferred Branch, Check-in Date, Check-out Date (for boarding), and Special Requests. Partial details are stored in the local SQLite `pet_drafts` table so a conversation can continue later. Once the parent confirms, a row is appended to the **`Bookings`** tab with these exact columns:
+
+```text
+Timestamp | Pet Parent Name | WhatsApp Number | Dog Name & Breed | Service | Branch | Check-in Date | Check-out Date | Notes / Special Requests
+```
+
+Overnight boarding, grooming, training and Pet Taxi prices are never invented — the bot says the team will confirm based on breed, stay duration or distance.
+
+To return to the dental bot, set `BOT_NICHE=clinic`. The original clinic prompt, `Clinic`/`Leads`/`Slots` mapping and slot booking all remain available.
 
 ## Local setup
 
@@ -13,6 +30,7 @@ Meta WhatsApp Cloud API → Express webhook (acknowledges immediately) → handl
 
    | Variable | Meaning |
    | --- | --- |
+   | `BOT_NICHE` | `pet_boarding` (default) or `clinic`. Controls the persona and booking flow. |
    | `WA_VERIFY_TOKEN` | Your own secret used when Meta verifies the webhook URL. |
    | `WA_TOKEN` | Meta WhatsApp Cloud API access token. Never commit it. |
    | `WA_APP_SECRET` | Meta app secret. When set, every POST webhook must carry a valid `X-Hub-Signature-256` header; requests with a bad signature are rejected with 403. |

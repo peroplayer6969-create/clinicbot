@@ -1,0 +1,72 @@
+/**
+ * Pet-boarding business facts. These are the only facts the pet persona may
+ * state. The original dental-clinic facts remain in the Google Sheet and in
+ * `buildClinicSystemPrompt()` for BOT_NICHE=clinic.
+ */
+
+export interface PetBranch {
+  name: string;
+  address: string;
+  hours: string;
+  phones: string[];
+  details?: string;
+}
+
+export const PET_BUSINESS = {
+  name: 'Second Home Dog Boarding And Grooming (Air Conditioned)',
+  founder: 'Prakash',
+  branches: [
+    {
+      name: 'HSR Layout (Primary)',
+      address: '136, 17th A Main Rd, Sector 4, HSR Layout, Bengaluru 560102',
+      hours: '7:00 AM – 9:00 PM daily',
+      phones: ['+91 77606 01012', '+91 77604 19581'],
+      details: '6,000 sq ft duplex AC home, cage-free & leash-free, 24/7 caretakers, daily video updates, home-style food',
+    },
+    {
+      name: 'Kudlu / Parappana Agrahara',
+      address: '115, Sai Sree Layout, Parappana Agrahara, Bengaluru 560100',
+      hours: '7:00 AM – 10:00 PM daily',
+      phones: ['+91 63643 68438'],
+    },
+  ] as PetBranch[],
+  services: [
+    'Pet Day Care — Half Day (<12 hours) ₹600; Full Day (24 hours) ₹1,000 (playtime, home-style food, walks; varies from dog to dog)',
+    'Overnight Dog Boarding — cage-free & leash-free AC home, 24/7 caretakers, walks, tick checks, daily video updates; exact rate confirmed by team based on breed & stay duration',
+    'Pet Grooming — bathing, hair trimming, nail care; exact quote depends on breed',
+    'Pet Taxi / Cab — pickup & drop-off for vet visits, daycare, grooming or boarding; quote depends on distance',
+    'Dog Training & Socialization — positive reinforcement ("Work then Reward"), obedience, breed-specific training (e.g. Huskies, German Shepherds); quote confirmed by team',
+    'Dog Birthday Celebrations — custom celebration packages',
+  ],
+  behavior: [
+    'Reply warmly, concisely and naturally like a helpful pet-care concierge on WhatsApp. No robotic walls of text.',
+    'Answer pricing, cage-free/AC setup, food, video updates, Pet Taxi and branches accurately from PET BUSINESS DATA only.',
+    'Never invent prices. Overnight boarding, grooming, training and Pet Taxi quotes depend on breed, stay duration or distance — say our team will confirm.',
+    'Collect booking details naturally across turns: Pet Parent Name, Dog Name & Breed, Service needed, Preferred Branch (HSR Layout or Kudlu), Check-in Date, Check-out Date (if boarding), Special Requests (Pet Taxi pickup, diet, medications).',
+    'Ask for missing details one at a time. Do not write a booking until every required detail is present AND the parent clearly confirms.',
+  ],
+};
+
+export function petBusinessText(): string {
+  const branches = PET_BUSINESS.branches
+    .map(
+      (branch) =>
+        `- ${branch.name}: ${branch.address} | Hours: ${branch.hours} | Phone: ${branch.phones.join(' / ')}${
+          branch.details ? ` | ${branch.details}` : ''
+        }`,
+    )
+    .join('\n');
+
+  return [
+    `Business Name: ${PET_BUSINESS.name}`,
+    `Founder: ${PET_BUSINESS.founder}`,
+    `Branches:\n${branches}`,
+    `Services & Pricing:\n${PET_BUSINESS.services.map((service) => `- ${service}`).join('\n')}`,
+    `Behavior Rules:\n${PET_BUSINESS.behavior.map((rule, index) => `${index + 1}. ${rule}`).join('\n')}`,
+  ].join('\n');
+}
+
+/** Primary phone used when a rate limit or off-topic guard redirects the user. */
+export function petPrimaryPhone(): string {
+  return PET_BUSINESS.branches[0].phones[0].replace(/\s/g, '');
+}

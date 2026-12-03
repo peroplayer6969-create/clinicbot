@@ -328,6 +328,49 @@ export async function getBookedSlotsForDate(date: string): Promise<SlotRow[]> {
  * still free, write booked, then re-read to verify. Returns true only on a
  * verified booking.
  */
+/** Pet-boarding booking row, written to the `Bookings` tab. */
+export interface PetBookingRow {
+  timestamp: string;
+  petParentName: string;
+  whatsappNumber: string;
+  dogNameBreed: string;
+  service: string;
+  branch: string;
+  checkInDate: string;
+  checkOutDate: string;
+  notes: string;
+}
+
+/**
+ * PET_BOARDING_MODE: append one confirmed booking to `Bookings!A:I`.
+ * Column order is fixed: Timestamp, Pet Parent Name, WhatsApp Number,
+ * Dog Name & Breed, Service, Branch, Check-in Date, Check-out Date,
+ * Notes / Special Requests. The clinic `Slots` code above is untouched.
+ */
+export async function appendPetBooking(booking: PetBookingRow): Promise<boolean> {
+  return withWriteLock(async () => {
+    try {
+      await appendRows('Bookings!A:I', [
+        [
+          booking.timestamp,
+          booking.petParentName,
+          booking.whatsappNumber,
+          booking.dogNameBreed,
+          booking.service,
+          booking.branch,
+          booking.checkInDate,
+          booking.checkOutDate,
+          booking.notes,
+        ],
+      ]);
+      return true;
+    } catch (err) {
+      console.error(`[Sheets] appendPetBooking failed: ${errorMessage(err)}`);
+      return false;
+    }
+  });
+}
+
 export async function bookSlot(
   date: string,
   time: string,

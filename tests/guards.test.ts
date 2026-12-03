@@ -24,6 +24,9 @@ vi.mock('../src/db', () => ({
   resetOfftopic: vi.fn(),
   saveOfferedSlots: vi.fn(),
   markMessageProcessed: mocks.markMessageProcessed,
+  getPetDraft: vi.fn(() => null),
+  savePetDraft: vi.fn(),
+  clearPetDraft: vi.fn(),
 }));
 
 vi.mock('../src/whatsapp', () => ({
@@ -39,6 +42,7 @@ vi.mock('../src/sheets', () => ({
   getClinicInfo: vi.fn(async () => ({ phone: '912222222222' })),
   getBookedSlotsForDate: vi.fn(async () => []),
   getLeads: vi.fn(async () => []),
+  appendPetBooking: vi.fn(async () => true),
   normalizeSlotDate: (value: string) => String(value ?? '').trim(),
   normalizeSlotTime: (value: string) => String(value ?? '').trim(),
 }));
@@ -46,6 +50,16 @@ vi.mock('../src/sheets', () => ({
 vi.mock('../src/ai', () => ({
   detectEmergency: (value: string) => /\b(pain|bleeding|swelling|fever|accident|emergency)\b/i.test(value),
   generateDecision: mocks.generateDecision,
+  holdingReply: () => 'Thanks for your message — our clinic staff will reply shortly.',
+  emptyPetBooking: () => ({
+    petParentName: '', dogNameBreed: '', service: '', branch: '',
+    checkInDate: '', checkOutDate: '', notes: '', confirmed: false,
+  }),
+  missingPetFields: (booking: { service: string }) => {
+    const fields: string[] = ['petParentName', 'dogNameBreed', 'service', 'branch', 'checkInDate'];
+    if (/board|overnight|stay/i.test(booking.service)) fields.push('checkOutDate');
+    return fields.filter((field) => !(booking as Record<string, unknown>)[field]);
+  },
 }));
 
 import * as handler from '../src/handler';

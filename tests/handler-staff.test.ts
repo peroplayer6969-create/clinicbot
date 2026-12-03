@@ -20,6 +20,9 @@ vi.mock('../src/db', () => ({
   incrementOfftopic: vi.fn(() => 0),
   resetOfftopic: vi.fn(),
   saveOfferedSlots: vi.fn(),
+  getPetDraft: vi.fn(() => null),
+  savePetDraft: vi.fn(),
+  clearPetDraft: vi.fn(),
 }));
 
 vi.mock('../src/whatsapp', () => ({
@@ -35,6 +38,7 @@ vi.mock('../src/sheets', () => ({
   getClinicInfo: vi.fn(() => ({})),
   getBookedSlotsForDate: vi.fn(() => []),
   getLeads: vi.fn(() => []),
+  appendPetBooking: vi.fn(async () => true),
   normalizeSlotDate: (value: string) => String(value ?? '').trim(),
   normalizeSlotTime: (value: string) => String(value ?? '').trim(),
 }));
@@ -42,6 +46,12 @@ vi.mock('../src/sheets', () => ({
 vi.mock('../src/ai', () => ({
   detectEmergency: (value: string) => /\b(pain|bleeding|swelling|fever|accident|emergency)\b/i.test(value),
   generateDecision: mocks.generateDecision,
+  holdingReply: () => 'Thanks for your message — our clinic staff will reply shortly.',
+  emptyPetBooking: () => ({
+    petParentName: '', dogNameBreed: '', service: '', branch: '',
+    checkInDate: '', checkOutDate: '', notes: '', confirmed: false,
+  }),
+  missingPetFields: () => [],
 }));
 
 import { handleMessage } from '../src/handler';

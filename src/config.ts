@@ -23,6 +23,12 @@ export function staffWhatsapp(): string {
   return optionalEnv('STAFF_WHATSAPP', '');
 }
 
+/** Which persona to run. `clinic` is the original dental bot, kept intact. */
+export function botNiche(): 'clinic' | 'pet_boarding' {
+  const value = optionalEnv('BOT_NICHE', 'pet_boarding').toLowerCase();
+  return value === 'clinic' ? 'clinic' : 'pet_boarding';
+}
+
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

@@ -17,6 +17,7 @@ describe('AI JSON parsing', () => {
       needsHuman: false,
       intent: 'booking',
       booking: { date: '2027-01-10', time: '10:00', name: 'Riya' },
+      petBooking: null,
     });
   });
 
