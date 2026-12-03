@@ -38,8 +38,8 @@ import {
 } from './sheets';
 import { sendTemplate, sendText } from './whatsapp';
 
-const MAX_REPLIES_PER_DAY = 15;
-const MAX_REPLIES_PER_MINUTE = 5;
+const MAX_REPLIES_PER_DAY = Number(optionalEnv('MAX_REPLIES_PER_DAY', '100')) || 100;
+const MAX_REPLIES_PER_MINUTE = Number(optionalEnv('MAX_REPLIES_PER_MINUTE', '20')) || 20;
 const MAX_OFFTOPIC_BEFORE_PAUSE = 2;
 
 function truncate(value: unknown, max = 1200): string {

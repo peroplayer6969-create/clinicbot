@@ -87,7 +87,7 @@ describe('production guards', () => {
   });
 
   it('pauses a chatterbox after too many replies', async () => {
-    mocks.countBotRepliesSince.mockReturnValue(15);
+    mocks.countBotRepliesSince.mockReturnValue(100);
 
     await handleMessage({ from: PHONE, text: 'again' });
 

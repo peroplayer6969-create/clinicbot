@@ -116,7 +116,7 @@ Other messages from the staff number are ignored. Urgent patient messages also g
 
 The bot includes several safety limits:
 
-- Max **15 bot replies per 24 hours** and **5 per minute** per phone. When hit, it replies once with the clinic phone number and pauses that phone.
+- Per-phone reply limits: **100 per 24 hours** and **20 per minute** by default. Tune with `MAX_REPLIES_PER_DAY` and `MAX_REPLIES_PER_MINUTE`. When hit, the bot replies once with the business phone number and pauses that phone. Recover via `GET /admin/unpause?token=<CRON_SECRET>&phone=<digits>`.
 - Incoming messages are bundled for **3 seconds** per phone so quick bursts get one answer.
 - Each WhatsApp `message.id` is stored; duplicate webhook deliveries are ignored.
 - Reactions, stickers, locations, buttons and other system events are silently ignored. Only text questions and images/audio/video/documents are handled.
