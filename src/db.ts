@@ -173,6 +173,17 @@ export function countBotRepliesSince(phone: string, iso: string): number {
   }
 }
 
+/** Clear recent assistant replies so the per-minute rate limit can reset. */
+export function clearRecentBotReplies(phone: string, sinceIso: string): void {
+  try {
+    getDb()
+      .prepare("DELETE FROM messages WHERE phone = ? AND role = 'assistant' AND created_at >= ?")
+      .run(phone, sinceIso);
+  } catch (err) {
+    console.error(`[DB] clearRecentBotReplies failed: ${errorMessage(err)}`);
+  }
+}
+
 export function getOfftopicCount(phone: string): number {
   try {
     const row = getDb()

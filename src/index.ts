@@ -2,7 +2,12 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import express, { type Request, type Response } from 'express';
 import { optionalEnv, staffWhatsapp } from './config';
 import { handleMessage, normalizePhone } from './handler';
-import { markMessageProcessed } from './db';
+import {
+  clearRecentBotReplies,
+  markMessageProcessed,
+  resetOfftopic,
+  setPaused,
+} from './db';
 import { sendReminders, startReminders } from './reminders';
 import { sendWeeklyReport, startReport } from './report';
 import { sendText } from './whatsapp';
@@ -183,6 +188,24 @@ export function createApp(): express.Express {
     console.log('[Cron] running weekly report via HTTP');
     await sendWeeklyReport();
     res.status(200).json({ ok: true, job: 'report' });
+  });
+
+  /** Recover a phone paused by the rate-limit/off-topic guard. */
+  app.get('/admin/unpause', (req: Request, res: Response) => {
+    if (!cronAuthorized(req)) {
+      res.sendStatus(403);
+      return;
+    }
+    const phone = normalizePhone(String(req.query['phone'] ?? ''));
+    if (!phone) {
+      res.status(400).json({ ok: false, error: 'phone required' });
+      return;
+    }
+    setPaused(phone, false);
+    resetOfftopic(phone);
+    clearRecentBotReplies(phone, new Date(Date.now() - 60 * 1000).toISOString());
+    console.log(`[Admin] unpaused ${phone}`);
+    res.status(200).json({ ok: true, phone, unpaused: true });
   });
 
   app.get('/webhook', (req: Request, res: Response) => {
