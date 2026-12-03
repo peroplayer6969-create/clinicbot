@@ -114,6 +114,27 @@ describe('production guards', () => {
     expect(String(mocks.sendText.mock.calls[0][1])).toContain('Which time');
   });
 
+  it('does not replace a normal pet FAQ answer with a booking question', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+    mocks.generateDecision.mockResolvedValue({
+      reply: 'We offer day care, boarding, grooming and more!',
+      needsHuman: false,
+      intent: 'faq',
+      booking: null,
+      petBooking: {
+        petParentName: '', dogNameBreed: '', service: '', branch: '',
+        checkInDate: '', checkOutDate: '', notes: '', confirmed: false,
+      },
+    });
+
+    await handleMessage({ from: PHONE, text: 'What services do you offer?' });
+
+    expect(String(mocks.sendText.mock.calls[0][1])).toBe(
+      'We offer day care, boarding, grooming and more!',
+    );
+    process.env.BOT_NICHE = 'clinic';
+  });
+
   it('silently ignores reactions and stickers', async () => {
     const payload = {
       object: 'whatsapp_business_account',

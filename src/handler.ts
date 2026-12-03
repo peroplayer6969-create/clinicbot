@@ -107,7 +107,7 @@ function isOfftopic(text: string, decision: AiDecision): boolean {
 }
 
 const PET_FIELD_QUESTIONS: Record<string, string> = {
-  petParentName: "What's your name (pet parent)?",
+  petParentName: 'First, what should I call you?',
   dogNameBreed: "What's your dog's name and breed?",
   service:
     'Which service do you need — day care, overnight boarding, grooming, pet taxi, training, or a birthday celebration?',
@@ -141,9 +141,11 @@ async function processPetFlow(
   phone: string,
   decision: AiDecision,
 ): Promise<{ reply: string; status: LeadStatus } | null> {
-  const merged = mergePetBooking(getPetDraft(phone), decision.petBooking);
-  if (!decision.petBooking && !getPetDraft(phone)) return null;
+  const draft = getPetDraft(phone);
+  const collecting = decision.intent === 'booking' || draft !== null;
+  if (!collecting) return null;
 
+  const merged = mergePetBooking(draft, decision.petBooking);
   const missing = missingPetFields(merged);
   if (missing.length) {
     savePetDraft(phone, { ...merged, confirmed: false });

@@ -1,5 +1,5 @@
 import { google } from 'googleapis';
-import { errorMessage, requireEnv } from './config';
+import { botNiche, errorMessage, requireEnv } from './config';
 import { clinicNow } from './time';
 
 export type LeadStatus = 'new' | 'contacted' | 'booked' | 'needs_human' | 'quiet';
@@ -187,6 +187,8 @@ export async function upsertLead(
   phone: string,
   fields: LeadFields = {},
 ): Promise<UpsertResult> {
+  // Pet-boarding mode only uses the Bookings tab; there is no Leads tab.
+  if (botNiche() === 'pet_boarding') return { isNew: false };
   return withWriteLock(async () => {
     try {
       const rows = await readRange('Leads!A:G');
@@ -236,6 +238,7 @@ export async function upsertLead(
 }
 
 export async function getLead(phone: string): Promise<LeadRow | null> {
+  if (botNiche() === 'pet_boarding') return null;
   try {
     const rows = await readRange('Leads!A:G');
     const row = rows.find((candidate) => (candidate[1] ?? '').trim() === phone);
@@ -256,6 +259,7 @@ export async function getLead(phone: string): Promise<LeadRow | null> {
 }
 
 export async function getLeads(): Promise<LeadRow[]> {
+  if (botNiche() === 'pet_boarding') return [];
   try {
     const rows = await readRange('Leads!A:G');
     return rows

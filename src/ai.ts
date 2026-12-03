@@ -244,7 +244,11 @@ export async function generateDecision(
   message: string,
   trace?: AiTrace,
 ): Promise<AiDecision> {
-  const info = await getClinicInfo().catch(() => ({} as ClinicInfo));
+  // Pet mode uses hardcoded business facts, never the clinic Sheet tabs.
+  const info =
+    botNiche() === 'pet_boarding'
+      ? ({} as ClinicInfo)
+      : await getClinicInfo().catch(() => ({} as ClinicInfo));
 
   // Safety rule is enforced in code as well as in the prompt.
   if (detectEmergency(message)) {
@@ -261,7 +265,10 @@ export async function generateDecision(
     };
   }
 
-  const freeSlots = await getFreeSlots(3).catch(() => [] as SlotSuggestion[]);
+  const freeSlots =
+    botNiche() === 'pet_boarding'
+      ? ([] as SlotSuggestion[])
+      : await getFreeSlots(3).catch(() => [] as SlotSuggestion[]);
   const recent = getRecent(phone, 10);
   const system = buildSystemPrompt(info, freeSlots, recent);
 
