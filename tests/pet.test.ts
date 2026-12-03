@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSystemPrompt, parseAiResponse } from '../src/ai';
-import { __setSheetsApiForTests, appendPetBooking, type SheetsApiLike } from '../src/sheets';
+import {
+  __setSheetsApiForTests,
+  appendPetBooking,
+  getPetBusinessInfo,
+  type SheetsApiLike,
+} from '../src/sheets';
 
 describe('pet_boarding mode', () => {
   afterEach(() => {
@@ -17,6 +22,41 @@ describe('pet_boarding mode', () => {
     expect(prompt).toContain('₹600');
     expect(prompt).toContain('cage-free');
     expect(prompt).not.toContain('dental clinic');
+  });
+
+  it('uses Sheet-backed business facts in the prompt', async () => {
+    const values: Record<string, string[][]> = {
+      'PetInfo!A:B': [
+        ['business_name', 'Edited Boarding Home'],
+        ['primary_phone', '+91 99999 99999'],
+      ],
+      'PetBranches!A:E': [
+        ['branch_name', 'address', 'hours', 'phones', 'highlights'],
+        ['Edited Branch', '1 Test Road', '8 AM - 8 PM', '+91 99999 99999', 'Test highlight'],
+      ],
+      'PetServices!A:D': [
+        ['service_name', 'details', 'price', 'quote_note'],
+        ['Pet Day Care', 'Test details', '₹999', 'Exact from sheet'],
+      ],
+    };
+    const api: SheetsApiLike = {
+      spreadsheets: {
+        values: {
+          get: vi.fn(async ({ range }) => ({ data: { values: values[range] ?? [] } })),
+          update: vi.fn(async () => ({})),
+          append: vi.fn(async () => ({})),
+        },
+      },
+    };
+    __setSheetsApiForTests(api);
+    const info = await getPetBusinessInfo();
+
+    process.env.BOT_NICHE = 'pet_boarding';
+    const prompt = buildSystemPrompt({}, [], [], info);
+    expect(prompt).toContain('Edited Boarding Home');
+    expect(prompt).toContain('Edited Branch');
+    expect(prompt).toContain('₹999');
+    expect(prompt).toContain('+91 99999 99999');
   });
 
   it('keeps the original clinic persona available', () => {

@@ -3,6 +3,7 @@ import {
   __setSheetsApiForTests,
   bookSlot,
   getFreeSlots,
+  getPetBusinessInfo,
   upsertLead,
   type SheetsApiLike,
 } from '../src/sheets';
@@ -174,5 +175,30 @@ describe('sheet booking logic', () => {
     expect(store.Leads[1][4]).toBe('Hi again');
     expect(store.Leads[1][5]).toBe('contacted');
     expect(store.Leads).toHaveLength(2);
+  });
+
+  it('reads editable pet business facts from the Sheet', async () => {
+    const store = {
+      ...structuredClone(baseSheet),
+      PetInfo: [
+        ['business_name', 'Second Home Dog Boarding'],
+        ['primary_phone', '+91 77606 01012'],
+      ],
+      PetBranches: [
+        ['branch_name', 'address', 'hours', 'phones', 'highlights'],
+        ['HSR Layout', '136 MG Road', '7 AM - 9 PM', '+91 77606 01012', 'AC home'],
+      ],
+      PetServices: [
+        ['service_name', 'details', 'price', 'quote_note'],
+        ['Pet Day Care', 'Playtime', '600', 'Exact from sheet'],
+      ],
+    };
+    const { api } = makeApi(store);
+    __setSheetsApiForTests(api);
+
+    const info = await getPetBusinessInfo();
+    expect(info.info.business_name).toBe('Second Home Dog Boarding');
+    expect(info.branches[0]).toMatchObject({ branchName: 'HSR Layout', highlights: 'AC home' });
+    expect(info.services[0]).toMatchObject({ serviceName: 'Pet Day Care', price: '600' });
   });
 });

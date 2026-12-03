@@ -30,6 +30,7 @@ import {
   getClinicInfo,
   getFreeSlots,
   getLead,
+  getPetBusinessInfo,
   normalizeSlotDate,
   normalizeSlotTime,
   upsertLead,
@@ -75,7 +76,10 @@ async function handleStaffCommand(staffPhone: string, text: string): Promise<voi
 }
 
 async function clinicPhone(): Promise<string> {
-  if (botNiche() === 'pet_boarding') return petPrimaryPhone();
+  if (botNiche() === 'pet_boarding') {
+    const petInfo = await getPetBusinessInfo().catch(() => null);
+    return (petInfo?.info.primary_phone || '').replace(/\s/g, '') || petPrimaryPhone();
+  }
   const info = await getClinicInfo().catch((): ClinicInfo => ({}));
   return info.phone || 'the clinic directly';
 }

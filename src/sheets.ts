@@ -62,11 +62,13 @@ export interface SheetsApiLike {
 let realApi: SheetsApiLike | null = null;
 let injectedApi: SheetsApiLike | null = null;
 let clinicCache: { value: ClinicInfo; expiresAt: number } | null = null;
+let petCache: { value: PetBusinessInfo; expiresAt: number } | null = null;
 
 /** Test hook: replace the API client and clear caches. */
 export function __setSheetsApiForTests(api: SheetsApiLike | null): void {
   injectedApi = api;
   clinicCache = null;
+  petCache = null;
   if (api === null) realApi = null;
 }
 
@@ -179,6 +181,56 @@ export async function getClinicInfo(): Promise<ClinicInfo> {
   } catch (err) {
     console.error(`[Sheets] getClinicInfo failed: ${errorMessage(err)}`);
     return clinicCache?.value ?? {};
+  }
+}
+
+/** Pet business facts from the Sheet, cached for five minutes. */
+export async function getPetBusinessInfo(): Promise<PetBusinessInfo> {
+  if (petCache && petCache.expiresAt > Date.now()) return petCache.value;
+  try {
+    const [infoRows, branchRows, serviceRows] = await Promise.all([
+      readRange('PetInfo!A:B'),
+      readRange('PetBranches!A:E'),
+      readRange('PetServices!A:D'),
+    ]);
+
+    const info: Record<string, string> = {};
+    for (const row of infoRows) {
+      const key = (row[0] ?? '').trim();
+      if (key && key.toLowerCase() !== 'key') info[key] = (row[1] ?? '').trim();
+    }
+
+    const branches: PetBranchRow[] = branchRows
+      .filter((row) => {
+        const name = (row[0] ?? '').trim();
+        return name !== '' && name.toLowerCase() !== 'branch_name';
+      })
+      .map((row) => ({
+        branchName: (row[0] ?? '').trim(),
+        address: (row[1] ?? '').trim(),
+        hours: (row[2] ?? '').trim(),
+        phones: (row[3] ?? '').trim(),
+        highlights: (row[4] ?? '').trim(),
+      }));
+
+    const services: PetServiceRow[] = serviceRows
+      .filter((row) => {
+        const name = (row[0] ?? '').trim();
+        return name !== '' && name.toLowerCase() !== 'service_name';
+      })
+      .map((row) => ({
+        serviceName: (row[0] ?? '').trim(),
+        details: (row[1] ?? '').trim(),
+        price: (row[2] ?? '').trim(),
+        quoteNote: (row[3] ?? '').trim(),
+      }));
+
+    const value: PetBusinessInfo = { info, branches, services };
+    petCache = { value, expiresAt: Date.now() + 5 * 60 * 1000 };
+    return value;
+  } catch (err) {
+    console.error(`[Sheets] getPetBusinessInfo failed: ${errorMessage(err)}`);
+    return petCache?.value ?? { info: {}, branches: [], services: [] };
   }
 }
 
@@ -343,6 +395,25 @@ export interface PetBookingRow {
   checkInDate: string;
   checkOutDate: string;
   notes: string;
+}
+
+export interface PetBranchRow {
+  branchName: string;
+  address: string;
+  hours: string;
+  phones: string;
+  highlights: string;
+}
+export interface PetServiceRow {
+  serviceName: string;
+  details: string;
+  price: string;
+  quoteNote: string;
+}
+export interface PetBusinessInfo {
+  info: Record<string, string>;
+  branches: PetBranchRow[];
+  services: PetServiceRow[];
 }
 
 /**

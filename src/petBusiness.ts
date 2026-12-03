@@ -1,8 +1,10 @@
 /**
- * Pet-boarding business facts. These are the only facts the pet persona may
- * state. The original dental-clinic facts remain in the Google Sheet and in
- * `buildClinicSystemPrompt()` for BOT_NICHE=clinic.
+ * Pet-boarding business facts. The editable source of truth is the Google
+ * Sheet (`PetInfo`, `PetBranches`, `PetServices`); these constants are the
+ * fallback when those tabs are missing or empty. The original dental-clinic
+ * facts remain in the Sheet and `buildClinicSystemPrompt()` for clinic mode.
  */
+import type { PetBusinessInfo } from './sheets';
 
 export interface PetBranch {
   name: string;
@@ -63,6 +65,40 @@ export function petBusinessText(): string {
     `Branches:\n${branches}`,
     `Services & Pricing:\n${PET_BUSINESS.services.map((service) => `- ${service}`).join('\n')}`,
     `Behavior Rules:\n${PET_BUSINESS.behavior.map((rule, index) => `${index + 1}. ${rule}`).join('\n')}`,
+  ].join('\n');
+}
+
+/** Render Sheet-backed business facts for the Gemini system prompt. */
+export function formatPetBusinessInfo(info: PetBusinessInfo): string {
+  const get = (key: string, fallback = ''): string => info.info[key]?.trim() || fallback;
+  const branches = info.branches.length
+    ? info.branches
+        .map(
+          (branch) =>
+            `- ${branch.branchName}: ${branch.address} | Hours: ${branch.hours} | Phone: ${branch.phones}${
+              branch.highlights ? ` | ${branch.highlights}` : ''
+            }`,
+        )
+        .join('\n')
+    : '(no branches listed)';
+  const services = info.services.length
+    ? info.services
+        .map((service) => {
+          const price = service.price ? ` | Price: ${service.price}` : '';
+          const quote = service.quoteNote ? ` | Quote: ${service.quoteNote}` : '';
+          return `- ${service.serviceName}: ${service.details}${price}${quote}`;
+        })
+        .join('\n')
+    : '(no services listed)';
+
+  return [
+    `Business Name: ${get('business_name', PET_BUSINESS.name)}`,
+    `Founder: ${get('founder', PET_BUSINESS.founder)}`,
+    `Service Area: ${get('service_area', 'Bengaluru')}`,
+    `Emergency / Primary Phone: ${get('primary_phone', petPrimaryPhone())}`,
+    `Backup Phone: ${get('backup_phone', '')}`,
+    `Branches:\n${branches}`,
+    `Services & Pricing:\n${services}`,
   ].join('\n');
 }
 

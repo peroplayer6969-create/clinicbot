@@ -2,8 +2,15 @@ import { GoogleGenAI } from '@google/genai';
 import { botNiche, errorMessage, optionalEnv, requireEnv } from './config';
 import type { RecentMessage } from './db';
 import { getRecent } from './db';
-import { petBusinessText, petPrimaryPhone } from './petBusiness';
-import { getClinicInfo, getFreeSlots, type ClinicInfo, type SlotSuggestion } from './sheets';
+import { formatPetBusinessInfo, petBusinessText, petPrimaryPhone } from './petBusiness';
+import {
+  getClinicInfo,
+  getFreeSlots,
+  getPetBusinessInfo,
+  type ClinicInfo,
+  type PetBusinessInfo,
+  type SlotSuggestion,
+} from './sheets';
 
 export type Intent = 'faq' | 'booking' | 'reschedule' | 'cancel' | 'other';
 export interface Booking {
@@ -124,16 +131,21 @@ export function buildClinicSystemPrompt(
 // [CLINIC_MODE_BACKUP_END]
 
 /** Pet-care concierge persona for BOT_NICHE=pet_boarding (the default). */
-export function buildPetSystemPrompt(recent: RecentMessage[]): string {
+export function buildPetSystemPrompt(
+  recent: RecentMessage[],
+  business?: PetBusinessInfo | null,
+): string {
   const chatLines = recent.length
     ? recent.map((message) => `${message.role}: ${message.content}`).join('\n')
     : '(no previous messages)';
+  const sheetHasData = Boolean(business?.branches.length || business?.services.length);
+  const businessText = sheetHasData && business ? formatPetBusinessInfo(business) : petBusinessText();
 
   return [
-    `You are the friendly WhatsApp pet-care concierge for ${petBusinessText().split('\n')[0]}.`,
+    `You are the friendly WhatsApp pet-care concierge for ${businessText.split('\n')[0]}.`,
     'Reply warmly, concisely and naturally, like a helpful pet-care concierge on WhatsApp. No robotic walls of text and no markdown.',
     '',
-    `PET BUSINESS DATA (the ONLY source of facts):\n${petBusinessText()}`,
+    `PET BUSINESS DATA (the ONLY source of facts):\n${businessText}`,
     '',
     `RECENT CHAT (oldest first):\n${chatLines}`,
     '',
@@ -155,8 +167,9 @@ export function buildSystemPrompt(
   clinicInfo: ClinicInfo,
   freeSlots: SlotSuggestion[],
   recent: RecentMessage[],
+  petInfo?: PetBusinessInfo | null,
 ): string {
-  if (botNiche() === 'pet_boarding') return buildPetSystemPrompt(recent);
+  if (botNiche() === 'pet_boarding') return buildPetSystemPrompt(recent, petInfo);
   return buildClinicSystemPrompt(clinicInfo, freeSlots, recent);
 }
 
@@ -244,15 +257,18 @@ export async function generateDecision(
   message: string,
   trace?: AiTrace,
 ): Promise<AiDecision> {
-  // Pet mode uses hardcoded business facts, never the clinic Sheet tabs.
-  const info =
-    botNiche() === 'pet_boarding'
-      ? ({} as ClinicInfo)
-      : await getClinicInfo().catch(() => ({} as ClinicInfo));
+  const isPet = botNiche() === 'pet_boarding';
+  const info = isPet
+    ? ({} as ClinicInfo)
+    : await getClinicInfo().catch(() => ({} as ClinicInfo));
+  // Pet facts come from the Sheet; hardcoded constants are the fallback.
+  const petInfo = isPet ? await getPetBusinessInfo().catch(() => null) : null;
 
   // Safety rule is enforced in code as well as in the prompt.
   if (detectEmergency(message)) {
-    const contact = botNiche() === 'pet_boarding' ? petPrimaryPhone() : info.phone;
+    const contact = isPet
+      ? (petInfo?.info.primary_phone || '').replace(/\s/g, '') || petPrimaryPhone()
+      : info.phone;
     const callLine = contact
       ? `Please call us now at ${contact}.`
       : 'Please call us immediately.';
@@ -265,12 +281,11 @@ export async function generateDecision(
     };
   }
 
-  const freeSlots =
-    botNiche() === 'pet_boarding'
-      ? ([] as SlotSuggestion[])
-      : await getFreeSlots(3).catch(() => [] as SlotSuggestion[]);
+  const freeSlots = isPet
+    ? ([] as SlotSuggestion[])
+    : await getFreeSlots(3).catch(() => [] as SlotSuggestion[]);
   const recent = getRecent(phone, 10);
-  const system = buildSystemPrompt(info, freeSlots, recent);
+  const system = buildSystemPrompt(info, freeSlots, recent, petInfo);
 
   try {
     const response = await getClient().models.generateContent({

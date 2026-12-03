@@ -42,6 +42,7 @@ vi.mock('../src/sheets', () => ({
   getClinicInfo: vi.fn(async () => ({ phone: '912222222222' })),
   getBookedSlotsForDate: vi.fn(async () => []),
   getLeads: vi.fn(async () => []),
+  getPetBusinessInfo: vi.fn(async () => ({ info: {}, branches: [], services: [] })),
   appendPetBooking: vi.fn(async () => true),
   normalizeSlotDate: (value: string) => String(value ?? '').trim(),
   normalizeSlotTime: (value: string) => String(value ?? '').trim(),

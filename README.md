@@ -13,7 +13,7 @@ Meta WhatsApp Cloud API → Express webhook (acknowledges immediately) → handl
 
 ## Pet-boarding mode (`BOT_NICHE=pet_boarding`)
 
-The business facts (branches, prices, services) live in `src/petBusiness.ts`. The bot collects these details naturally across turns: Pet Parent Name, Dog Name & Breed, Service, Preferred Branch, Check-in Date, Check-out Date (for boarding), and Special Requests. Partial details are stored in the local SQLite `pet_drafts` table so a conversation can continue later. Once the parent confirms, a row is appended to the **`Bookings`** tab with these exact columns:
+The editable business facts live in the Sheet tabs `PetInfo` (key/value), `PetBranches` (one row per branch) and `PetServices` (one row per service), cached for 5 minutes via `getPetBusinessInfo()`. `src/petBusiness.ts` holds the fallback constants and the non-editable behaviour/safety rules. The bot collects these details naturally across turns: Pet Parent Name, Dog Name & Breed, Service, Preferred Branch, Check-in Date, Check-out Date (for boarding), and Special Requests. Partial details are stored in the local SQLite `pet_drafts` table so a conversation can continue later. Once the parent confirms, a row is appended to the **`Bookings`** tab with these exact columns:
 
 ```text
 Timestamp | Pet Parent Name | WhatsApp Number | Dog Name & Breed | Service | Branch | Check-in Date | Check-out Date | Notes / Special Requests
