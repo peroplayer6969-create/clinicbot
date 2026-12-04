@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { buildSystemPrompt, detectEmergency, parseAiResponse } from '../src/ai';
+import {
+  buildClinicSystemPrompt,
+  buildSystemPrompt,
+  CLINIC_HANDOFF_RULE,
+  CLINIC_OFFTOPIC_REPLY,
+  CLINIC_SCOPE_RULE,
+  detectEmergency,
+  parseAiResponse,
+} from '../src/ai';
+import { isOptedOut, setOptedOut } from '../src/db';
 
 describe('AI JSON parsing', () => {
   it('parses a clean JSON decision', () => {
@@ -60,5 +69,20 @@ describe('safety helpers', () => {
     expect(prompt).toContain('2027-01-10 10:00');
     expect(prompt).toContain('user: Hello');
     expect(prompt).toContain('Never give medical advice');
+  });
+
+  it('hard-scopes the clinic prompt and includes the off-topic refusal', () => {
+    const prompt = buildClinicSystemPrompt({ clinic_name: 'Smile Dental' }, [], []);
+    expect(prompt).toContain(CLINIC_SCOPE_RULE);
+    expect(prompt).toContain(CLINIC_OFFTOPIC_REPLY);
+    expect(prompt).toContain(CLINIC_HANDOFF_RULE);
+  });
+
+  it('opts a phone out of automated replies', () => {
+    const phone = '919555555551';
+    setOptedOut(phone, true);
+    expect(isOptedOut(phone)).toBe(true);
+    setOptedOut(phone, false);
+    expect(isOptedOut(phone)).toBe(false);
   });
 });

@@ -45,6 +45,8 @@ vi.mock('../src/db', () => ({
   incrementOfftopic: vi.fn(() => 0),
   resetOfftopic: vi.fn(),
   saveOfferedSlots: vi.fn(),
+  isOptedOut: vi.fn(() => false),
+  setOptedOut: vi.fn(),
   getPetDraft: vi.fn(() => null),
   savePetDraft: vi.fn(),
   clearPetDraft: vi.fn(),

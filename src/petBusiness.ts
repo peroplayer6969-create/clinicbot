@@ -6,6 +6,14 @@
  */
 import type { PetBusinessInfo } from './sheets';
 
+/** Meta WhatsApp Business Policy 4.7 — stay strictly within the business scope. */
+export const PET_SCOPE_RULE =
+  'You are ONLY the booking and enquiry assistant for Second Home Dog Boarding. NEVER answer general-knowledge questions, trivia, coding, weather, essays, or give veterinary/medical diagnoses.';
+export const PET_OFFTOPIC_REPLY =
+  'I can only help with Second Home Dog Boarding, Daycare, Grooming, Training, and Pet Taxi enquiries. Would you like to check availability or book a slot?';
+export const PET_HANDOFF_RULE =
+  'If the user asks to speak to a human/staff member, or reports an urgent/medical/aggression issue, give the branch phone (+91 77606 01012 for HSR / +91 63643 68438 for Kudlu) and set needsHuman=true so staff can follow up.';
+
 export interface PetBranch {
   name: string;
   address: string;
@@ -41,6 +49,9 @@ export const PET_BUSINESS = {
     'Dog Birthday Celebrations — custom celebration packages',
   ],
   behavior: [
+    PET_SCOPE_RULE,
+    PET_OFFTOPIC_REPLY,
+    PET_HANDOFF_RULE,
     'Reply warmly, concisely and naturally like a helpful pet-care concierge on WhatsApp. No robotic walls of text.',
     'Answer pricing, cage-free/AC setup, food, video updates, Pet Taxi and branches accurately from PET BUSINESS DATA only.',
     'Never invent prices. Overnight boarding, grooming, training and Pet Taxi quotes depend on breed, stay duration or distance — say our team will confirm and set needsHuman=true so staff can follow up.',

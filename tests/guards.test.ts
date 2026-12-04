@@ -26,6 +26,8 @@ vi.mock('../src/db', () => ({
   incrementOfftopic: vi.fn(() => 0),
   resetOfftopic: vi.fn(),
   saveOfferedSlots: vi.fn(),
+  isOptedOut: vi.fn(() => false),
+  setOptedOut: vi.fn(),
   markMessageProcessed: mocks.markMessageProcessed,
   getPetDraft: mocks.getPetDraft,
   savePetDraft: vi.fn(),
@@ -53,6 +55,8 @@ vi.mock('../src/sheets', () => ({
 
 vi.mock('../src/ai', () => ({
   detectEmergency: (value: string) => /\b(pain|bleeding|swelling|fever|accident|emergency)\b/i.test(value),
+  detectHumanHandoff: (value: string) => /\b(human|staff|agent|manager|real person|someone else)\b/i.test(value),
+  offTopicReply: () => 'I can only help with Second Home Dog Boarding, Daycare, Grooming, Training, and Pet Taxi enquiries. Would you like to check availability or book a slot?',
   generateDecision: mocks.generateDecision,
   holdingReply: () => 'Thanks for your message — our clinic staff will reply shortly.',
   emptyPetBooking: () => ({

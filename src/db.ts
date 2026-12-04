@@ -10,6 +10,7 @@ export interface RecentMessage {
 }
 export interface BotState {
   bot_paused: boolean;
+  opted_out: boolean;
 }
 export interface SlotSuggestion {
   date: string;
@@ -48,6 +49,7 @@ function getDb(): Database.Database {
       phone         TEXT PRIMARY KEY,
       bot_paused    INTEGER NOT NULL DEFAULT 0,
       offtopic_count INTEGER NOT NULL DEFAULT 0,
+      opted_out     INTEGER NOT NULL DEFAULT 0,
       updated_at    TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS processed_messages (
@@ -68,6 +70,11 @@ function getDb(): Database.Database {
   `);
   try {
     db.exec('ALTER TABLE state ADD COLUMN offtopic_count INTEGER NOT NULL DEFAULT 0');
+  } catch {
+    // Column already exists on fresh databases.
+  }
+  try {
+    db.exec('ALTER TABLE state ADD COLUMN opted_out INTEGER NOT NULL DEFAULT 0');
   } catch {
     // Column already exists on fresh databases.
   }
@@ -122,12 +129,29 @@ export function getMessageCountSince(iso: string): number {
 export function getState(phone: string): BotState {
   try {
     const row = getDb()
-      .prepare('SELECT bot_paused FROM state WHERE phone = ?')
-      .get(phone) as { bot_paused: number } | undefined;
-    return { bot_paused: row?.bot_paused === 1 };
+      .prepare('SELECT bot_paused, opted_out FROM state WHERE phone = ?')
+      .get(phone) as { bot_paused: number; opted_out: number } | undefined;
+    return { bot_paused: row?.bot_paused === 1, opted_out: row?.opted_out === 1 };
   } catch (err) {
     console.error(`[DB] getState failed: ${errorMessage(err)}`);
-    return { bot_paused: false };
+    return { bot_paused: false, opted_out: false };
+  }
+}
+
+export function isOptedOut(phone: string): boolean {
+  return getState(phone).opted_out;
+}
+
+export function setOptedOut(phone: string, optedOut: boolean): void {
+  try {
+    getDb()
+      .prepare(
+        `INSERT INTO state (phone, bot_paused, opted_out, updated_at) VALUES (?, 0, ?, ?)
+         ON CONFLICT(phone) DO UPDATE SET opted_out = excluded.opted_out, updated_at = excluded.updated_at`,
+      )
+      .run(phone, optedOut ? 1 : 0, new Date().toISOString());
+  } catch (err) {
+    console.error(`[DB] setOptedOut failed: ${errorMessage(err)}`);
   }
 }
 

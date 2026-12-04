@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildSystemPrompt, parseAiResponse } from '../src/ai';
+import { buildPetSystemPrompt, buildSystemPrompt, parseAiResponse } from '../src/ai';
+import { isOptedOut, setOptedOut } from '../src/db';
+import { PET_HANDOFF_RULE, PET_OFFTOPIC_REPLY, PET_SCOPE_RULE } from '../src/petBusiness';
 import {
   __setSheetsApiForTests,
   appendPetBooking,
@@ -146,5 +148,24 @@ describe('pet_boarding mode', () => {
         },
       }),
     );
+  });
+
+  it('hard-scopes the pet prompt with off-topic refusal and branch handoff phones', () => {
+    const prompt = buildPetSystemPrompt([], null);
+    expect(prompt).toContain(PET_SCOPE_RULE);
+    expect(prompt).toContain(PET_OFFTOPIC_REPLY);
+    expect(prompt).toContain(PET_HANDOFF_RULE);
+    expect(prompt).toContain('+91 77606 01012');
+    expect(prompt).toContain('+91 63643 68438');
+    expect(prompt).toContain('NEVER answer general-knowledge questions');
+  });
+
+  it('opts a phone out of automated replies in pet mode', () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+    const phone = '919555555552';
+    setOptedOut(phone, true);
+    expect(isOptedOut(phone)).toBe(true);
+    setOptedOut(phone, false);
+    expect(isOptedOut(phone)).toBe(false);
   });
 });

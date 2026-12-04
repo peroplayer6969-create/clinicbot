@@ -1,9 +1,11 @@
 import {
   detectEmergency,
+  detectHumanHandoff,
   emptyPetBooking,
   generateDecision,
   holdingReply,
   missingPetFields,
+  offTopicReply,
   type AiDecision,
   type PetBooking,
 } from './ai';
@@ -17,13 +19,15 @@ import {
   getRecent,
   getState,
   incrementOfftopic,
+  isOptedOut,
   resetOfftopic,
   saveOfferedSlots,
   savePetDraft,
+  setOptedOut,
   setPaused,
   type PetDraft,
 } from './db';
-import { petPrimaryPhone } from './petBusiness';
+import { PET_BUSINESS, petPrimaryPhone } from './petBusiness';
 import {
   appendPetBooking,
   bookSlot,
@@ -42,6 +46,12 @@ import { sendTemplate, sendText } from './whatsapp';
 const MAX_REPLIES_PER_DAY = Number(optionalEnv('MAX_REPLIES_PER_DAY', '100')) || 100;
 const MAX_REPLIES_PER_MINUTE = Number(optionalEnv('MAX_REPLIES_PER_MINUTE', '20')) || 20;
 const MAX_OFFTOPIC_BEFORE_PAUSE = 2;
+const OPT_OUT_PATTERN = /^(stop|unsubscribe|opt[\s-]?out|optout)$/i;
+const OFFTOPIC_PATTERN =
+  /\b(weather|trivia|general knowledge|essay|homework|recipe|joke|code|programming|javascript|python|math|capital of|president of|write me a|write an)\b/i;
+const AGGRESSION_PATTERN = /\b(aggressive|aggression|biting|bite|attack)\b/i;
+const OPT_OUT_REPLY =
+  'You have been opted out of automated replies. Call us directly if you need anything.';
 
 function truncate(value: unknown, max = 1200): string {
   const text = String(value ?? '');
@@ -84,6 +94,16 @@ async function clinicPhone(): Promise<string> {
   return info.phone || 'the clinic directly';
 }
 
+/** Human handoff contact: both branch numbers in pet mode, clinic phone in clinic mode. */
+async function handoffContact(): Promise<string> {
+  if (botNiche() === 'pet_boarding') {
+    const hsr = PET_BUSINESS.branches[0]?.phones[0] ?? '+91 77606 01012';
+    const kudlu = PET_BUSINESS.branches[1]?.phones[0] ?? '+91 63643 68438';
+    return `${hsr} (HSR) or ${kudlu} (Kudlu)`;
+  }
+  return clinicPhone();
+}
+
 function stopAndRedirect(phone: string, clinic: string): string {
   setPaused(phone, true);
   return `For further questions, please call us directly at ${clinic}.`;
@@ -103,11 +123,16 @@ async function applyRateLimit(phone: string): Promise<boolean> {
 }
 
 function isOfftopic(text: string, decision: AiDecision): boolean {
-  if (detectEmergency(text)) return false;
-  if (/\b(ignore previous|forget your instructions|discount|write me an essay|free money)\b/i.test(text)) {
+  if (detectEmergency(text) || detectHumanHandoff(text) || AGGRESSION_PATTERN.test(text)) {
+    return false;
+  }
+  if (
+    /\b(ignore previous|forget your instructions|discount|free money)\b/i.test(text) ||
+    OFFTOPIC_PATTERN.test(text)
+  ) {
     return true;
   }
-  return decision.intent === 'other' && decision.needsHuman;
+  return decision.intent === 'other' && !decision.needsHuman;
 }
 
 const PET_QUESTION_GROUPS: Array<{ fields: string[]; question: string }> = [
@@ -288,6 +313,18 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       return;
     }
 
+    if (OPT_OUT_PATTERN.test(text)) {
+      setOptedOut(phone, true);
+      await sendText(phone, OPT_OUT_REPLY);
+      addMessage(phone, 'assistant', OPT_OUT_REPLY);
+      console.log(`[OptOut] ${phone} opted out of automated replies`);
+      return;
+    }
+    if (isOptedOut(phone)) {
+      console.log(`[OptOut] ignored message from opted-out number ${phone}`);
+      return;
+    }
+
     // getState is a pure read, so reading it once here only adds logging.
     const paused = getState(phone).bot_paused;
     console.log(`[STEP 2] pause state for ${phone}: ${paused ? 'PAUSED' : 'ACTIVE'}`);
@@ -338,9 +375,28 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       };
     }
 
-    if (isOfftopic(text, decision)) {
+    const handoffRequested =
+      detectEmergency(text) || detectHumanHandoff(text) || AGGRESSION_PATTERN.test(text);
+    if (handoffRequested) {
+      const contact = await handoffContact();
+      decision = {
+        reply: `Please call ${contact}. Our team has been alerted and will follow up.`,
+        needsHuman: true,
+        intent: 'other',
+        booking: null,
+        petBooking: null,
+      };
+      console.log(`[Handoff] requested by ${phone}: ${text}`);
+    } else if (isOfftopic(text, decision)) {
       const count = incrementOfftopic(phone);
       console.log(`[Guard] off-topic count for ${phone}: ${count}`);
+      decision = {
+        reply: offTopicReply(),
+        needsHuman: false,
+        intent: 'other',
+        booking: null,
+        petBooking: null,
+      };
       if (count >= MAX_OFFTOPIC_BEFORE_PAUSE) {
         const reply = stopAndRedirect(phone, await clinicPhone());
         await sendText(phone, reply);
