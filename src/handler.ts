@@ -110,15 +110,29 @@ function isOfftopic(text: string, decision: AiDecision): boolean {
   return decision.intent === 'other' && decision.needsHuman;
 }
 
-const PET_FIELD_QUESTIONS: Record<string, string> = {
-  petParentName: 'First, what should I call you?',
-  dogNameBreed: "What's your dog's name and breed?",
-  service:
-    'Which service do you need — day care, overnight boarding, grooming, pet taxi, training, or a birthday celebration?',
-  branch: 'Which branch do you prefer — HSR Layout or Kudlu?',
-  checkInDate: 'What check-in date works for you?',
-  checkOutDate: 'And what check-out date?',
-};
+const PET_QUESTION_GROUPS: Array<{ fields: string[]; question: string }> = [
+  {
+    fields: ['petParentName', 'dogNameBreed'],
+    question: "Great! What's your name, and your dog's name & breed?",
+  },
+  {
+    fields: ['service', 'branch'],
+    question:
+      'Which service — day care, boarding, grooming, pet taxi, training or a birthday celebration? And which branch, HSR Layout or Kudlu?',
+  },
+  {
+    fields: ['checkInDate', 'checkOutDate', 'notes'],
+    question:
+      'What check-in date, and check-out date if it is boarding? Any special requests like Pet Taxi pickup, diet or medications?',
+  },
+];
+
+function petQuestionFor(missing: string[]): string {
+  const group = PET_QUESTION_GROUPS.find((candidate) =>
+    candidate.fields.some((field) => missing.includes(field)),
+  );
+  return group?.question ?? 'Could you tell me a bit more?';
+}
 
 function mergePetBooking(draft: PetDraft | null, incoming: PetBooking | null): PetBooking {
   const base = { ...emptyPetBooking(), ...(draft ?? {}) } as PetBooking;
@@ -137,6 +151,29 @@ function mergePetBooking(draft: PetDraft | null, incoming: PetBooking | null): P
   };
 }
 
+/** PET_BOARDING_MODE: alert staff as soon as a booking is written. */
+async function notifyStaffBooking(phone: string, booking: PetBooking): Promise<void> {
+  const staff = normalizePhone(staffWhatsapp());
+  if (!staff) return;
+
+  const template = optionalEnv('STAFF_BOOKING_TEMPLATE', 'staff_booking_alert');
+  const detail = `${booking.branch} | in ${booking.checkInDate}${
+    booking.checkOutDate ? ` out ${booking.checkOutDate}` : ''
+  } | ${booking.dogNameBreed}`;
+
+  const sent = await sendTemplate(staff, template, [phone, booking.service, detail]);
+  if (sent) {
+    console.log(`[Staff] booking alert to ${staff} via template: sent`);
+    return;
+  }
+
+  const text = `${phone} booked ${booking.service} at ${booking.branch}, check-in ${booking.checkInDate}${
+    booking.checkOutDate ? `, check-out ${booking.checkOutDate}` : ''
+  }. Check Google Sheets.`;
+  const fallback = await sendText(staff, text.slice(0, 4000));
+  console.log(`[Staff] booking alert to ${staff} via text: ${fallback ? 'sent' : 'failed'}`);
+}
+
 /**
  * PET_BOARDING_MODE: collect booking details over turns, then append a row to
  * the Bookings tab once the parent confirms. Clinic booking code is untouched.
@@ -150,21 +187,24 @@ async function processPetFlow(
   if (!collecting) return null;
 
   const merged = mergePetBooking(draft, decision.petBooking);
+  console.log(`[Pet] draft merged for ${phone}: ${JSON.stringify(merged)}`);
   const missing = missingPetFields(merged);
+  console.log(`[Pet] missing fields for ${phone}: ${missing.join(', ') || 'none'}`);
+
   if (missing.length) {
     savePetDraft(phone, { ...merged, confirmed: false });
-    return {
-      reply: PET_FIELD_QUESTIONS[missing[0]] ?? 'Could you tell me a bit more?',
-      status: 'contacted',
-    };
+    const question = petQuestionFor(missing);
+    console.log(`[Pet] grouped question for ${phone}: ${question}`);
+    return { reply: question, status: 'contacted' };
   }
 
   if (!merged.confirmed) {
     savePetDraft(phone, merged);
+    console.log(`[Pet] awaiting confirmation from ${phone}: ${decision.reply || '(no AI text)'}`);
     return { reply: decision.reply || 'Shall I go ahead and book this for you?', status: 'contacted' };
   }
 
-  const written = await appendPetBooking({
+  const row = {
     timestamp: new Date().toISOString(),
     petParentName: merged.petParentName,
     whatsappNumber: phone,
@@ -174,16 +214,21 @@ async function processPetFlow(
     checkInDate: merged.checkInDate,
     checkOutDate: merged.checkOutDate,
     notes: merged.notes,
-  });
+  };
+  console.log(`[Pet] writing booking row: ${JSON.stringify(row)}`);
+  const written = await appendPetBooking(row);
 
   if (!written) {
+    console.error(`[Pet] booking write FAILED for ${phone}`);
     return {
       reply: 'Your booking could not be saved just now. Our team will confirm it shortly.',
       status: 'needs_human',
     };
   }
+  console.log(`[Pet] booking written to Bookings tab for ${phone} (service=${merged.service})`);
 
   clearPetDraft(phone);
+  await notifyStaffBooking(phone, merged);
   const parts = [
     "You're all set!",
     `${merged.service} for ${merged.dogNameBreed} at ${merged.branch}, check-in ${merged.checkInDate}${
@@ -201,6 +246,7 @@ async function notifyStaff(phone: string, decision: AiDecision): Promise<void> {
   const lead = await getLead(phone);
   const name = lead?.name || decision.booking?.name || '-';
   const reason = truncate(decision.reply, 200);
+  console.log(`[Staff] handoff from ${phone}: intent=${decision.intent} reason=${reason}`);
   const template = optionalEnv('STAFF_HANDOFF_TEMPLATE', 'staff_handoff_alert');
 
   // Utility template works even outside Meta's 24-hour window.

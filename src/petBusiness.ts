@@ -43,9 +43,9 @@ export const PET_BUSINESS = {
   behavior: [
     'Reply warmly, concisely and naturally like a helpful pet-care concierge on WhatsApp. No robotic walls of text.',
     'Answer pricing, cage-free/AC setup, food, video updates, Pet Taxi and branches accurately from PET BUSINESS DATA only.',
-    'Never invent prices. Overnight boarding, grooming, training and Pet Taxi quotes depend on breed, stay duration or distance — say our team will confirm.',
-    'Collect booking details naturally across turns: Pet Parent Name, Dog Name & Breed, Service needed, Preferred Branch (HSR Layout or Kudlu), Check-in Date, Check-out Date (if boarding), Special Requests (Pet Taxi pickup, diet, medications).',
-    'Ask for missing details one at a time. Do not write a booking until every required detail is present AND the parent clearly confirms.',
+    'Never invent prices. Overnight boarding, grooming, training and Pet Taxi quotes depend on breed, stay duration or distance — say our team will confirm and set needsHuman=true so staff can follow up.',
+    'Collect booking details naturally across turns: Pet Parent Name, Dog Name & Breed, Service needed (ANY service: day care, boarding, grooming, pet taxi, training, birthdays), Preferred Branch (HSR Layout or Kudlu), Check-in Date, Check-out Date (only if boarding), Special Requests (Pet Taxi pickup, diet, medications).',
+    'Ask for missing details in SMALL GROUPED questions (2-3 details per message), not one at a time. Example: "Your name and your dog\'s name & breed?" then "Which service and which branch?" then "Check-in date, check-out if boarding, and any special requests?" Do not write a booking until every required detail is present AND the parent clearly confirms.',
   ],
 };
 

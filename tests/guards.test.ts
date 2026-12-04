@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   handleMessage: vi.fn(),
   markMessageProcessed: vi.fn(),
   bookSlot: vi.fn(),
+  getPetDraft: vi.fn(),
+  clearPetDraft: vi.fn(),
+  appendPetBooking: vi.fn(),
 }));
 
 vi.mock('../src/db', () => ({
@@ -24,9 +27,9 @@ vi.mock('../src/db', () => ({
   resetOfftopic: vi.fn(),
   saveOfferedSlots: vi.fn(),
   markMessageProcessed: mocks.markMessageProcessed,
-  getPetDraft: vi.fn(() => null),
+  getPetDraft: mocks.getPetDraft,
   savePetDraft: vi.fn(),
-  clearPetDraft: vi.fn(),
+  clearPetDraft: mocks.clearPetDraft,
 }));
 
 vi.mock('../src/whatsapp', () => ({
@@ -43,7 +46,7 @@ vi.mock('../src/sheets', () => ({
   getBookedSlotsForDate: vi.fn(async () => []),
   getLeads: vi.fn(async () => []),
   getPetBusinessInfo: vi.fn(async () => ({ info: {}, branches: [], services: [] })),
-  appendPetBooking: vi.fn(async () => true),
+  appendPetBooking: mocks.appendPetBooking,
   normalizeSlotDate: (value: string) => String(value ?? '').trim(),
   normalizeSlotTime: (value: string) => String(value ?? '').trim(),
 }));
@@ -79,6 +82,8 @@ describe('production guards', () => {
     mocks.countBotRepliesSince.mockReturnValue(0);
     mocks.getOfferedSlots.mockReturnValue([]);
     mocks.markMessageProcessed.mockReturnValue(false);
+    mocks.getPetDraft.mockReturnValue(null);
+    mocks.appendPetBooking.mockResolvedValue(true);
     mocks.generateDecision.mockResolvedValue({
       reply: 'Hello!',
       needsHuman: false,
@@ -132,6 +137,64 @@ describe('production guards', () => {
 
     expect(String(mocks.sendText.mock.calls[0][1])).toBe(
       'We offer day care, boarding, grooming and more!',
+    );
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('groups missing pet booking questions into one message', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+    mocks.generateDecision.mockResolvedValue({
+      reply: 'Sure, let us get the details.',
+      needsHuman: false,
+      intent: 'booking',
+      booking: null,
+      petBooking: {
+        petParentName: 'Prakash',
+        dogNameBreed: '',
+        service: '',
+        branch: '',
+        checkInDate: '',
+        checkOutDate: '',
+        notes: '',
+        confirmed: false,
+      },
+    });
+
+    await handleMessage({ from: PHONE, text: 'I want to book' });
+
+    const reply = String(mocks.sendText.mock.calls[0][1]);
+    expect(reply).toContain("dog's name & breed");
+    expect(reply).not.toContain('Which branch');
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('alerts staff with the customer number after a successful booking', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+    mocks.getPetDraft.mockReturnValue({
+      petParentName: 'Prakash',
+      dogNameBreed: 'Husky Simba',
+      service: 'Pet Day Care',
+      branch: 'HSR Layout',
+      checkInDate: '2026-12-10',
+      checkOutDate: '',
+      notes: '',
+      confirmed: true,
+    });
+    mocks.generateDecision.mockResolvedValue({
+      reply: 'Confirm?',
+      needsHuman: false,
+      intent: 'booking',
+      booking: null,
+      petBooking: null,
+    });
+
+    await handleMessage({ from: PHONE, text: 'confirm' });
+
+    expect(mocks.appendPetBooking).toHaveBeenCalled();
+    expect(mocks.sendTemplate).toHaveBeenCalledWith(
+      expect.any(String),
+      'staff_booking_alert',
+      expect.arrayContaining([PHONE, 'Pet Day Care']),
     );
     process.env.BOT_NICHE = 'clinic';
   });

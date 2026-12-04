@@ -19,7 +19,7 @@ The editable business facts live in the Sheet tabs `PetInfo` (key/value), `PetBr
 Timestamp | Pet Parent Name | WhatsApp Number | Dog Name & Breed | Service | Branch | Check-in Date | Check-out Date | Notes / Special Requests
 ```
 
-Overnight boarding, grooming, training and Pet Taxi prices are never invented — the bot says the team will confirm based on breed, stay duration or distance.
+Questions are grouped (2–3 details per message) so a booking closes in a few turns. All services — day care, boarding, grooming, pet taxi, training and birthdays — can be booked and are written to `Bookings`. Overnight boarding, grooming, training and Pet Taxi prices are never invented — the bot says the team will confirm and alerts staff. After every successful booking, staff receive a confirmation message with the customer number and service.
 
 To return to the dental bot, set `BOT_NICHE=clinic`. The original clinic prompt, `Clinic`/`Leads`/`Slots` mapping and slot booking all remain available.
 
@@ -35,6 +35,7 @@ To return to the dental bot, set `BOT_NICHE=clinic`. The original clinic prompt,
    | `WA_TOKEN` | Meta WhatsApp Cloud API access token. Never commit it. |
    | `WA_APP_SECRET` | Meta app secret. When set, every POST webhook must carry a valid `X-Hub-Signature-256` header; requests with a bad signature are rejected with 403. |
    | `STAFF_HANDOFF_TEMPLATE` | Approved utility template for staff handoffs (default `staff_handoff_alert`). It needs 3 text variables: phone, name, reason. |
+   | `STAFF_BOOKING_TEMPLATE` | Approved utility template sent to staff after a successful booking (default `staff_booking_alert`). It needs 3 text variables: phone, service, details. |
    | `WA_PHONE_NUMBER_ID` | WhatsApp phone number ID from the Meta app. |
    | `GEMINI_API_KEY` | Google AI Studio API key for Gemini. |
    | `GEMINI_MODEL` | Defaults to `gemini-2.5-flash`. |
