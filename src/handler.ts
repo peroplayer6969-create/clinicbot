@@ -83,7 +83,10 @@ const TIME_OPTIONS = [
   { id: 'time_afternoon', title: 'Afternoon' },
   { id: 'time_evening', title: 'Evening' },
 ];
-const BOOKING_PATTERN = /\b(book|booking|appointment|reserve|slot|availability)\b/i;
+const BOOKING_PATTERN =
+  /\b(book|booking|appointment|reserve|slot|availability|regarding|called|looking for|need|want)\b/i;
+const SERVICE_MENTION_PATTERN =
+  /\b(boarding|day ?care|grooming|pet taxi|taxi|cab|training|birthday)\b/i;
 
 function sessionTitle(options: Array<{ id: string; title: string }>, id: string): string {
   return options.find((option) => option.id === id)?.title ?? id;
@@ -180,28 +183,53 @@ function isOfftopic(text: string, decision: AiDecision): boolean {
   return decision.intent === 'other' && !decision.needsHuman;
 }
 
-const PET_QUESTION_GROUPS: Array<{ fields: string[]; question: string }> = [
-  {
-    fields: ['petParentName', 'dogNameBreed'],
-    question: "Great! What's your name, and your dog's name & breed?",
-  },
-  {
-    fields: ['service', 'branch'],
-    question:
-      'Which service — day care, boarding, grooming, pet taxi, training or a birthday celebration? And which branch, HSR Layout or Kudlu?',
-  },
-  {
-    fields: ['checkInDate', 'checkOutDate', 'notes'],
-    question:
-      'What check-in date, and check-out date if it is boarding? Any special requests like Pet Taxi pickup, diet or medications?',
-  },
-];
+const PET_FIELD_QUESTIONS: Record<string, string> = {
+  petParentName: "What's your name?",
+  dogNameBreed: "What's your dog's name & breed?",
+  service: 'Which service — day care, boarding, grooming, pet taxi, training or a birthday celebration?',
+  branch: 'Which branch, HSR Layout or Kudlu?',
+  checkInDate: 'What check-in date works for you?',
+  checkOutDate: 'And what check-out date?',
+  notes: 'Any special requests like Pet Taxi pickup, diet or medications?',
+};
 
+/** Ask only for fields that are actually missing, 2–3 per message. */
 function petQuestionFor(missing: string[]): string {
-  const group = PET_QUESTION_GROUPS.find((candidate) =>
-    candidate.fields.some((field) => missing.includes(field)),
-  );
-  return group?.question ?? 'Could you tell me a bit more?';
+  const ordered = [
+    'petParentName',
+    'dogNameBreed',
+    'service',
+    'branch',
+    'checkInDate',
+    'checkOutDate',
+    'notes',
+  ].filter((field) => missing.includes(field));
+  if (!ordered.length) return 'Could you tell me a bit more?';
+  return ordered
+    .slice(0, 2)
+    .map((field) => PET_FIELD_QUESTIONS[field])
+    .join(' ');
+}
+
+/** Map Free-text service mentions to the official menu labels. */
+export function normalizePetService(value: string): string {
+  const raw = String(value ?? '').trim();
+  const text = raw.toLowerCase();
+  const exact = PET_SERVICE_OPTIONS.find((option) => option.title.toLowerCase() === text);
+  if (exact) return exact.title;
+  if (/board|stay|overnight/.test(text)) return 'Dog Boarding (Cage-free)';
+  if (/half/.test(text)) return 'Day Care - Half (₹600)';
+  if (/day ?care|full/.test(text)) return 'Day Care - Full (₹1,000)';
+  if (/groom|bath|trim|nail/.test(text)) return 'Pet Grooming';
+  if (/taxi|cab|pickup|drop/.test(text)) return 'Pet Taxi / Cab';
+  if (/train|sociali/.test(text)) return 'Dog Training';
+  if (/birthday|celebrat|party/.test(text)) return 'Dog Birthday Party';
+  return String(value ?? '').trim();
+}
+
+export function extractPetService(text: string): string {
+  const service = normalizePetService(text);
+  return service && service !== String(text ?? '').trim() ? service : '';
 }
 
 function mergePetBooking(draft: PetDraft | null, incoming: PetBooking | null): PetBooking {
@@ -212,7 +240,7 @@ function mergePetBooking(draft: PetDraft | null, incoming: PetBooking | null): P
   return {
     petParentName: pick(incoming.petParentName, base.petParentName),
     dogNameBreed: pick(incoming.dogNameBreed, base.dogNameBreed),
-    service: pick(incoming.service, base.service),
+    service: normalizePetService(pick(incoming.service, base.service)),
     branch: pick(incoming.branch, base.branch),
     checkInDate: pick(incoming.checkInDate, base.checkInDate),
     checkOutDate: pick(incoming.checkOutDate, base.checkOutDate),
@@ -312,13 +340,24 @@ async function rePromptStep(phone: string, session: InteractiveSession): Promise
   await sendSummaryConfirm(phone, 'Please confirm or choose Edit Details.');
 }
 
-async function startInteractiveBooking(phone: string): Promise<void> {
+async function startInteractiveBooking(phone: string, initialService = ''): Promise<void> {
   const niche = botNiche() === 'clinic' ? 'clinic' : 'pet_boarding';
-  const session: InteractiveSession = { niche, step: 'service' };
+  const service = niche === 'pet_boarding' ? normalizePetService(initialService) : '';
+  const session: InteractiveSession = {
+    niche,
+    step: service ? 'branch' : 'service',
+    ...(service ? { service, serviceId: slug(service) } : {}),
+  };
   saveInteractiveSession(phone, session);
-  console.log(`[Interactive] started ${niche} booking session for ${phone}`);
-  if (niche === 'pet_boarding') await sendPetServiceMenu(phone);
-  else await sendClinicServiceMenu(phone);
+  console.log(
+    `[Interactive] started ${niche} booking session for ${phone} step=${session.step} service=${service || '(none)'}`,
+  );
+  if (niche === 'pet_boarding') {
+    if (service) await sendBranchButtons(phone);
+    else await sendPetServiceMenu(phone);
+  } else {
+    await sendClinicServiceMenu(phone);
+  }
 }
 
 async function handlePetConfirm(phone: string, session: InteractiveSession): Promise<void> {
@@ -743,8 +782,11 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
     }
     if (interactiveSession) {
       if (await handleInteractiveText(phone, interactiveSession, text)) return;
-    } else if (BOOKING_PATTERN.test(text)) {
-      await startInteractiveBooking(phone);
+    } else if (
+      BOOKING_PATTERN.test(text) &&
+      (SERVICE_MENTION_PATTERN.test(text) || /\b(book|booking|appointment|reserve|slot|availability)\b/i.test(text))
+    ) {
+      await startInteractiveBooking(phone, SERVICE_MENTION_PATTERN.test(text) ? text : '');
       return;
     }
 

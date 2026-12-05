@@ -229,6 +229,48 @@ describe('production guards', () => {
     process.env.BOT_NICHE = 'clinic';
   });
 
+  it('asks only for missing fields, not ones already known', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+    mocks.generateDecision.mockResolvedValue({
+      reply: 'Sure.',
+      needsHuman: false,
+      intent: 'booking',
+      booking: null,
+      petBooking: {
+        petParentName: 'Kabir',
+        dogNameBreed: 'Kulfi Indie',
+        service: 'Grooming',
+        branch: '',
+        checkInDate: '',
+        checkOutDate: '',
+        notes: '',
+        confirmed: false,
+      },
+    });
+
+    await handleMessage({ from: PHONE, text: 'which branch' });
+
+    const reply = String(mocks.sendText.mock.calls[0][1]);
+    expect(reply).toContain('Which branch');
+    expect(reply).not.toContain('Which service');
+    expect(reply).not.toContain("What's your name");
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('prefills service from a free-text request and skips the service menu', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+
+    await handleMessage({ from: PHONE, text: 'Hi I called regarding pet grooming' });
+
+    expect(mocks.saveInteractiveSession).toHaveBeenCalledWith(
+      PHONE,
+      expect.objectContaining({ step: 'branch', service: 'Pet Grooming' }),
+    );
+    expect(mocks.sendInteractiveButtons).toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    process.env.BOT_NICHE = 'clinic';
+  });
+
   it('ignores stale confirm buttons after a booking is already confirmed', async () => {
     process.env.BOT_NICHE = 'pet_boarding';
 
