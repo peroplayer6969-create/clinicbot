@@ -1,5 +1,6 @@
 // Existing tests exercise the original clinic behaviour.
 process.env.BOT_NICHE ||= 'clinic';
+process.env.STATE_SYNC_ENABLED ||= 'false';
 process.env.GEMINI_API_KEY ||= 'test-key';
 process.env.GEMINI_MODEL ||= 'gemini-2.5-flash';
 process.env.WA_VERIFY_TOKEN ||= 'verify-me';

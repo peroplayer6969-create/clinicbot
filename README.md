@@ -33,6 +33,7 @@ To return to the dental bot, set `BOT_NICHE=clinic`. The original clinic prompt,
    | Variable | Meaning |
    | --- | --- |
    | `BOT_NICHE` | `pet_boarding` (default) or `clinic`. Controls the persona and booking flow. |
+   | `STATE_SYNC_ENABLED` | `true` mirrors conversation state to the `ChatState` Sheet tab so it survives redeploys. |
    | `WA_VERIFY_TOKEN` | Your own secret used when Meta verifies the webhook URL. |
    | `WA_TOKEN` | Meta WhatsApp Cloud API access token. Never commit it. |
    | `WA_APP_SECRET` | Meta app secret. When set, every POST webhook must carry a valid `X-Hub-Signature-256` header; requests with a bad signature are rejected with 403. |
@@ -66,6 +67,16 @@ To return to the dental bot, set `BOT_NICHE=clinic`. The original clinic prompt,
    ```bash
    npm test
    ```
+
+## State persistence (`ChatState` tab)
+
+With `STATE_SYNC_ENABLED=true`, SQLite remains a fast local cache while every phone's state is mirrored to a `ChatState` tab with columns:
+
+```text
+phone | messagesJson | stateJson | interactiveJson | draftJson | updatedAt
+```
+
+Create that tab with the header row above and share the Sheet with the service account. On startup the bot hydrates SQLite from this tab, so chat memory, pause/opt-out flags, menu steps and partial bookings survive Render redeploys. This applies to both pet and clinic modes. Set `STATE_SYNC_ENABLED=false` to disable and keep everything local.
 
 ## Google Sheet setup
 

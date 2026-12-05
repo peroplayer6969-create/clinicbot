@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { errorMessage } from './config';
+import { errorMessage, optionalEnv } from './config';
+import { getRemoteStates, upsertRemoteState } from './sheets';
 
 export type MessageRole = 'user' | 'assistant';
 export interface RecentMessage {
@@ -43,6 +44,146 @@ export interface InteractiveSession {
 }
 
 let instance: Database.Database | null = null;
+
+/** Optional Sheet-backed persistence so state survives Render redeploys. */
+let persistQueue: Promise<void> = Promise.resolve();
+const pendingPersist = new Map<string, NodeJS.Timeout>();
+
+function stateSyncEnabled(): boolean {
+  return optionalEnv('STATE_SYNC_ENABLED', 'false') === 'true';
+}
+
+async function persistOne(phone: string): Promise<void> {
+  const db = getDb();
+  const messages = (
+    db
+      .prepare(
+        'SELECT role, content, created_at FROM messages WHERE phone = ? ORDER BY id DESC LIMIT 10',
+      )
+      .all(phone) as Array<{ role: string; content: string; created_at: string }>
+  ).reverse();
+  const state = db
+    .prepare('SELECT bot_paused, offtopic_count, opted_out FROM state WHERE phone = ?')
+    .get(phone) as
+    | { bot_paused: number; offtopic_count: number; opted_out: number }
+    | undefined;
+  const interactive = db
+    .prepare('SELECT data FROM interactive_state WHERE phone = ?')
+    .get(phone) as { data: string } | undefined;
+  const draft = db
+    .prepare('SELECT data FROM pet_drafts WHERE phone = ?')
+    .get(phone) as { data: string } | undefined;
+
+  await upsertRemoteState({
+    phone,
+    messagesJson: JSON.stringify(messages),
+    stateJson: JSON.stringify(
+      state ?? { bot_paused: 0, offtopic_count: 0, opted_out: 0 },
+    ),
+    interactiveJson: interactive?.data ?? '{}',
+    draftJson: draft?.data ?? '{}',
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+function schedulePersist(phone: string): void {
+  if (!stateSyncEnabled()) return;
+  const existing = pendingPersist.get(phone);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    pendingPersist.delete(phone);
+    persistQueue = persistQueue
+      .then(() => persistOne(phone))
+      .catch((err) => console.error(`[StateSync] persist failed for ${phone}: ${errorMessage(err)}`));
+  }, 400);
+  pendingPersist.set(phone, timer);
+}
+
+/** Wait for all queued Sheet writes (used by tests and shutdown). */
+export async function flushStatePersistence(): Promise<void> {
+  const phones = [...pendingPersist.keys()];
+  for (const phone of phones) {
+    const timer = pendingPersist.get(phone);
+    if (timer) clearTimeout(timer);
+    pendingPersist.delete(phone);
+    persistQueue = persistQueue
+      .then(() => persistOne(phone))
+      .catch((err) => console.error(`[StateSync] persist failed for ${phone}: ${errorMessage(err)}`));
+  }
+  await persistQueue;
+}
+
+/** Load all Sheet-backed state into the local SQLite cache at startup. */
+export async function hydrateRemoteState(): Promise<void> {
+  if (!stateSyncEnabled()) return;
+  const rows = await getRemoteStates();
+  const db = getDb();
+  const parse = (value: string, fallback: unknown): unknown => {
+    try {
+      return value ? JSON.parse(value) : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
+  const apply = db.transaction(() => {
+    for (const row of rows) {
+      db.prepare('DELETE FROM messages WHERE phone = ?').run(row.phone);
+      db.prepare('DELETE FROM state WHERE phone = ?').run(row.phone);
+      db.prepare('DELETE FROM interactive_state WHERE phone = ?').run(row.phone);
+      db.prepare('DELETE FROM pet_drafts WHERE phone = ?').run(row.phone);
+
+      const messages = parse(row.messagesJson, []) as Array<{
+        role: string;
+        content: string;
+        created_at: string;
+      }>;
+      for (const message of messages) {
+        db.prepare(
+          'INSERT INTO messages (phone, role, content, created_at) VALUES (?, ?, ?, ?)',
+        ).run(
+          row.phone,
+          message.role === 'assistant' ? 'assistant' : 'user',
+          String(message.content ?? ''),
+          String(message.created_at ?? new Date().toISOString()),
+        );
+      }
+
+      const state = parse(row.stateJson, {}) as {
+        bot_paused?: number;
+        offtopic_count?: number;
+        opted_out?: number;
+      };
+      db.prepare(
+        `INSERT INTO state (phone, bot_paused, offtopic_count, opted_out, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(
+        row.phone,
+        state.bot_paused ? 1 : 0,
+        Number(state.offtopic_count ?? 0),
+        state.opted_out ? 1 : 0,
+        new Date().toISOString(),
+      );
+
+      const interactive = parse(row.interactiveJson, null);
+      if (interactive && typeof interactive === 'object') {
+        db.prepare(
+          'INSERT INTO interactive_state (phone, data, updated_at) VALUES (?, ?, ?)',
+        ).run(row.phone, JSON.stringify(interactive), new Date().toISOString());
+      }
+      const draft = parse(row.draftJson, null);
+      if (draft && typeof draft === 'object') {
+        db.prepare('INSERT INTO pet_drafts (phone, data, updated_at) VALUES (?, ?, ?)').run(
+          row.phone,
+          JSON.stringify(draft),
+          new Date().toISOString(),
+        );
+      }
+    }
+  });
+  apply();
+  console.log(`[StateSync] hydrated ${rows.length} phone(s) from ChatState`);
+}
 
 function getDb(): Database.Database {
   if (instance) return instance;
@@ -112,6 +253,7 @@ export function addMessage(phone: string, role: MessageRole, content: string): v
     getDb()
       .prepare('INSERT INTO messages (phone, role, content, created_at) VALUES (?, ?, ?, ?)')
       .run(phone, role, String(content ?? ''), new Date().toISOString());
+    schedulePersist(phone);
   } catch (err) {
     console.error(`[DB] addMessage failed: ${errorMessage(err)}`);
   }
@@ -169,6 +311,7 @@ export function setOptedOut(phone: string, optedOut: boolean): void {
          ON CONFLICT(phone) DO UPDATE SET opted_out = excluded.opted_out, updated_at = excluded.updated_at`,
       )
       .run(phone, optedOut ? 1 : 0, new Date().toISOString());
+    schedulePersist(phone);
   } catch (err) {
     console.error(`[DB] setOptedOut failed: ${errorMessage(err)}`);
   }
@@ -182,6 +325,7 @@ export function setPaused(phone: string, paused: boolean): void {
          ON CONFLICT(phone) DO UPDATE SET bot_paused = excluded.bot_paused, updated_at = excluded.updated_at`,
       )
       .run(phone, paused ? 1 : 0, new Date().toISOString());
+    schedulePersist(phone);
   } catch (err) {
     console.error(`[DB] setPaused failed: ${errorMessage(err)}`);
   }
@@ -222,6 +366,7 @@ export function clearRecentBotReplies(phone: string, sinceIso: string): void {
     getDb()
       .prepare("DELETE FROM messages WHERE phone = ? AND role = 'assistant' AND created_at >= ?")
       .run(phone, sinceIso);
+    schedulePersist(phone);
   } catch (err) {
     console.error(`[DB] clearRecentBotReplies failed: ${errorMessage(err)}`);
   }
@@ -247,6 +392,7 @@ export function incrementOfftopic(phone: string): number {
          ON CONFLICT(phone) DO UPDATE SET offtopic_count = state.offtopic_count + 1, updated_at = excluded.updated_at`,
       )
       .run(phone, new Date().toISOString());
+    schedulePersist(phone);
     return getOfftopicCount(phone);
   } catch (err) {
     console.error(`[DB] incrementOfftopic failed: ${errorMessage(err)}`);
@@ -259,6 +405,7 @@ export function resetOfftopic(phone: string): void {
     getDb()
       .prepare('UPDATE state SET offtopic_count = 0, updated_at = ? WHERE phone = ?')
       .run(new Date().toISOString(), phone);
+    schedulePersist(phone);
   } catch (err) {
     console.error(`[DB] resetOfftopic failed: ${errorMessage(err)}`);
   }
@@ -272,6 +419,7 @@ export function saveOfferedSlots(phone: string, slots: SlotSuggestion[]): void {
          ON CONFLICT(phone) DO UPDATE SET slots = excluded.slots, created_at = excluded.created_at`,
       )
       .run(phone, JSON.stringify(slots), new Date().toISOString());
+    schedulePersist(phone);
   } catch (err) {
     console.error(`[DB] saveOfferedSlots failed: ${errorMessage(err)}`);
   }
@@ -318,6 +466,7 @@ export function savePetDraft(phone: string, draft: PetDraft): void {
          ON CONFLICT(phone) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
       )
       .run(phone, JSON.stringify(draft), new Date().toISOString());
+    schedulePersist(phone);
   } catch (err) {
     console.error(`[DB] savePetDraft failed: ${errorMessage(err)}`);
   }
@@ -326,6 +475,7 @@ export function savePetDraft(phone: string, draft: PetDraft): void {
 export function clearPetDraft(phone: string): void {
   try {
     getDb().prepare('DELETE FROM pet_drafts WHERE phone = ?').run(phone);
+    schedulePersist(phone);
   } catch (err) {
     console.error(`[DB] clearPetDraft failed: ${errorMessage(err)}`);
   }
@@ -355,6 +505,7 @@ export function saveInteractiveSession(phone: string, session: InteractiveSessio
          ON CONFLICT(phone) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
       )
       .run(phone, JSON.stringify(stamped), stamped.updatedAt);
+    schedulePersist(phone);
   } catch (err) {
     console.error(`[DB] saveInteractiveSession failed: ${errorMessage(err)}`);
   }
@@ -363,6 +514,7 @@ export function saveInteractiveSession(phone: string, session: InteractiveSessio
 export function clearInteractiveSession(phone: string): void {
   try {
     getDb().prepare('DELETE FROM interactive_state WHERE phone = ?').run(phone);
+    schedulePersist(phone);
   } catch (err) {
     console.error(`[DB] clearInteractiveSession failed: ${errorMessage(err)}`);
   }

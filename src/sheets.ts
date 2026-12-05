@@ -37,6 +37,16 @@ export interface UpsertResult {
   previousStatus?: LeadStatus;
 }
 
+/** Persisted conversation state row in the `ChatState` tab. */
+export interface RemoteStateRow {
+  phone: string;
+  messagesJson: string;
+  stateJson: string;
+  interactiveJson: string;
+  draftJson: string;
+  updatedAt: string;
+}
+
 /** Minimal shape of the Sheets v4 values API (also used by the tests). */
 export interface SheetsApiLike {
   spreadsheets: {
@@ -110,6 +120,55 @@ async function appendRows(range: string, values: string[][]): Promise<void> {
     valueInputOption: 'USER_ENTERED',
     insertDataOption: 'INSERT_ROWS',
     requestBody: { values },
+  });
+}
+
+/** Read all persisted conversation-state rows from `ChatState!A:F`. */
+export async function getRemoteStates(): Promise<RemoteStateRow[]> {
+  try {
+    const rows = await readRange('ChatState!A:F');
+    return rows
+      .filter((row) => {
+        const phone = (row[0] ?? '').trim();
+        return phone !== '' && phone.toLowerCase() !== 'phone';
+      })
+      .map((row) => ({
+        phone: (row[0] ?? '').trim(),
+        messagesJson: row[1] ?? '',
+        stateJson: row[2] ?? '',
+        interactiveJson: row[3] ?? '',
+        draftJson: row[4] ?? '',
+        updatedAt: row[5] ?? '',
+      }));
+  } catch (err) {
+    console.error(`[Sheets] getRemoteStates failed: ${errorMessage(err)}`);
+    return [];
+  }
+}
+
+/** Upsert one phone's conversation state into `ChatState`. */
+export async function upsertRemoteState(row: RemoteStateRow): Promise<boolean> {
+  return withWriteLock(async () => {
+    try {
+      const rows = await readRange('ChatState!A:F');
+      const index = rows.findIndex((candidate) => (candidate[0] ?? '').trim() === row.phone);
+      const values = [
+        row.messagesJson,
+        row.stateJson,
+        row.interactiveJson,
+        row.draftJson,
+        row.updatedAt,
+      ];
+      if (index === -1) {
+        await appendRows('ChatState!A:F', [[row.phone, ...values]]);
+      } else {
+        await writeRange(`ChatState!B${index + 1}:F${index + 1}`, [values]);
+      }
+      return true;
+    } catch (err) {
+      console.error(`[Sheets] upsertRemoteState failed: ${errorMessage(err)}`);
+      return false;
+    }
   });
 }
 

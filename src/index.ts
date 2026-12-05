@@ -5,6 +5,7 @@ import { handleMessage, normalizePhone } from './handler';
 import { parseInteractiveId, type InteractiveSelection } from './interactive';
 import {
   clearRecentBotReplies,
+  hydrateRemoteState,
   markMessageProcessed,
   resetOfftopic,
   setPaused,
@@ -296,7 +297,12 @@ export function createApp(): express.Express {
 
 const app = createApp();
 
-if (process.env.NODE_ENV !== 'test') {
+async function bootstrap(): Promise<void> {
+  try {
+    await hydrateRemoteState();
+  } catch (err) {
+    console.error(`[StateSync] hydrate failed, using local state only:\n${errorStack(err)}`);
+  }
   if (optionalEnv('CRON_SECRET', '')) {
     console.log('[Cron] external mode: /jobs/* endpoints enabled, in-app timers disabled');
   } else {
@@ -305,6 +311,10 @@ if (process.env.NODE_ENV !== 'test') {
   }
   const port = Number(optionalEnv('PORT', '3000')) || 3000;
   app.listen(port, () => console.log(`[Server] listening on port ${port}`));
+}
+
+if (process.env.NODE_ENV !== 'test') {
+  void bootstrap();
 }
 
 export default app;
