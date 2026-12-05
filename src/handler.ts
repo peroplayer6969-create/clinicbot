@@ -405,8 +405,25 @@ async function handleInteractiveSelection(
 ): Promise<boolean> {
   let session = existing;
   if (!session) {
-    if (selection.prefix !== 'svc') return false;
-    session = { niche: botNiche() === 'clinic' ? 'clinic' : 'pet_boarding', step: 'service' };
+    if (selection.prefix !== 'svc') {
+      // Old buttons from a completed/cancelled booking must never reopen a
+      // stale session or fall through to Gemini.
+      console.log(`[Interactive] stale tap ignored: ${selection.id}`);
+      const message =
+        selection.prefix === 'confirm'
+          ? 'This booking is already confirmed. Please contact our team if you need to change it.'
+          : 'Please type "book" to start a new booking.';
+      await sendText(phone, message);
+      return true;
+    }
+    const draft = getPetDraft(phone);
+    session = {
+      niche: botNiche() === 'clinic' ? 'clinic' : 'pet_boarding',
+      step: 'service',
+      ...(draft?.petParentName ? { petParentName: draft.petParentName } : {}),
+      ...(draft?.dogNameBreed ? { dogNameBreed: draft.dogNameBreed } : {}),
+      ...(draft?.notes ? { notes: draft.notes } : {}),
+    };
   }
   console.log(
     `[Interactive] tap from ${phone}: step=${session.step} prefix=${selection.prefix} id=${selection.id}`,
@@ -414,10 +431,17 @@ async function handleInteractiveSelection(
 
   if (selection.prefix === 'confirm') {
     if (selection.value === 'edit') {
-      session.step = 'service';
+      // Keep all collected details; only ask which field to change.
+      session.step = 'confirm';
       saveInteractiveSession(phone, session);
-      if (session.niche === 'pet_boarding') await sendPetServiceMenu(phone);
-      else await sendClinicServiceMenu(phone);
+      const current =
+        session.niche === 'pet_boarding'
+          ? `${session.service ?? 'service'} for ${session.dogNameBreed ?? 'pet'} at ${session.branch ?? 'branch'}, check-in ${session.date ?? 'date'} under ${session.petParentName ?? 'your name'}`
+          : `${session.service ?? 'service'} on ${session.date ?? 'date'}, ${session.time ?? 'time'}`;
+      await sendText(
+        phone,
+        `Current details: ${current}. What would you like to change — service, branch, date, or pet details?`,
+      );
       return true;
     }
     if (selection.value === 'yes') {
@@ -519,6 +543,34 @@ async function handleInteractiveText(
     session.petParentName = text;
     saveInteractiveSession(phone, session);
     await rePromptStep(phone, session);
+    return true;
+  }
+
+  if (session.step === 'confirm' && session.petParentName) {
+    // User is editing a detail before confirming — keep everything else.
+    const lower = text.toLowerCase();
+    const value = text.split(/\s*[-:]\s*/).pop()?.trim() || text;
+    if (/breed|dog|pet details/.test(lower) && value) session.dogNameBreed = value;
+    else if (/branch/.test(lower)) {
+      session.branch = /kudlu/i.test(text)
+        ? 'Kudlu'
+        : /hsr/i.test(text)
+          ? 'HSR Layout'
+          : value;
+    } else if (/date|check-?in/.test(lower)) {
+      const match = text.match(/\d{4}-\d{2}-\d{2}/);
+      if (match) session.date = match[0];
+    } else if (/service/.test(lower)) {
+      const found = PET_SERVICE_OPTIONS.find((option) => lower.includes(option.title.toLowerCase()));
+      if (found) session.service = found.title;
+    } else if (/name/.test(lower) && value) {
+      session.petParentName = value;
+    }
+    saveInteractiveSession(phone, session);
+    await sendSummaryConfirm(
+      phone,
+      `Updated: ${session.service ?? 'Pet service'} for ${session.dogNameBreed ?? 'pet'} at ${session.branch ?? 'branch'}, check-in ${session.date ?? 'date'} under ${session.petParentName}. Confirm?`,
+    );
     return true;
   }
 

@@ -229,6 +229,60 @@ describe('production guards', () => {
     process.env.BOT_NICHE = 'clinic';
   });
 
+  it('ignores stale confirm buttons after a booking is already confirmed', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+
+    await handleMessage({
+      from: PHONE,
+      text: 'Edit Details',
+      interactive: {
+        id: 'confirm_edit',
+        title: 'Edit Details',
+        source: 'button',
+        prefix: 'confirm',
+        value: 'edit',
+      },
+    });
+
+    expect(String(mocks.sendText.mock.calls[0][1])).toContain('already confirmed');
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('keeps existing details when editing before confirmation', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+    mocks.getInteractiveSession.mockReturnValue({
+      niche: 'pet_boarding',
+      step: 'confirm',
+      service: 'Dog Boarding (Cage-free)',
+      branch: 'Kudlu',
+      date: '2026-12-08',
+      petParentName: 'Kabir',
+      dogNameBreed: 'Kulfi Indie',
+    });
+
+    await handleMessage({
+      from: PHONE,
+      text: 'Edit Details',
+      interactive: {
+        id: 'confirm_edit',
+        title: 'Edit Details',
+        source: 'button',
+        prefix: 'confirm',
+        value: 'edit',
+      },
+    });
+
+    const reply = String(mocks.sendText.mock.calls[0][1]);
+    expect(reply).toContain('Kabir');
+    expect(reply).toContain('Kulfi Indie');
+    expect(mocks.saveInteractiveSession).toHaveBeenCalledWith(
+      PHONE,
+      expect.objectContaining({ step: 'confirm', petParentName: 'Kabir' }),
+    );
+    process.env.BOT_NICHE = 'clinic';
+  });
+
   it('silently ignores reactions and stickers', async () => {
     const payload = {
       object: 'whatsapp_business_account',
