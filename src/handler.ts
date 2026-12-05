@@ -358,7 +358,7 @@ async function handlePetConfirm(phone: string, session: InteractiveSession): Pro
   console.log(`[Interactive] pet booking confirmed for ${phone} service=${booking.service}`);
   await sendText(
     phone,
-    `Confirmed! ${booking.service} for ${booking.dogNameBreed} at ${booking.branch}, check-in ${booking.checkInDate}. Check Google Sheets for details. Woof!`,
+    `All set! ${booking.service} for ${booking.dogNameBreed} at ${booking.branch}, check-in ${booking.checkInDate}. See you soon! Woof!`,
   );
 }
 
