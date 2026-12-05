@@ -86,7 +86,7 @@ const TIME_OPTIONS = [
 const BOOKING_PATTERN =
   /\b(book|booking|appointment|reserve|slot|availability|regarding|called|looking for|need|want)\b/i;
 const SERVICE_MENTION_PATTERN =
-  /\b(boarding|day ?care|grooming|pet taxi|taxi|cab|training|birthday)\b/i;
+  /\b(boarding|day ?care|grooming|pet taxi|taxi|cab|training|birthday|cleaning|consultation|implant|aligner|root canal|whitening|filling|extraction|check-?up)\b/i;
 
 function sessionTitle(options: Array<{ id: string; title: string }>, id: string): string {
   return options.find((option) => option.id === id)?.title ?? id;
@@ -342,11 +342,32 @@ async function rePromptStep(phone: string, session: InteractiveSession): Promise
 
 async function startInteractiveBooking(phone: string, initialService = ''): Promise<void> {
   const niche = botNiche() === 'clinic' ? 'clinic' : 'pet_boarding';
-  const service = niche === 'pet_boarding' ? normalizePetService(initialService) : '';
+  let service = '';
+  if (niche === 'pet_boarding') {
+    service = normalizePetService(initialService);
+  } else if (initialService) {
+    const info = await getClinicInfo().catch((): ClinicInfo => ({}));
+    const services = String(info.services ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const lower = String(initialService).toLowerCase();
+    service = services.find((item) => lower.includes(item.toLowerCase())) ?? '';
+  }
+
+  const firstStep: InteractiveSession['step'] = service
+    ? niche === 'pet_boarding'
+      ? 'branch'
+      : 'date'
+    : 'service';
+
+  // Clinic mode can reuse a name already stored for this phone.
+  const lead = niche === 'clinic' ? await getLead(phone).catch(() => null) : null;
   const session: InteractiveSession = {
     niche,
-    step: service ? 'branch' : 'service',
+    step: firstStep,
     ...(service ? { service, serviceId: slug(service) } : {}),
+    ...(lead?.name ? { petParentName: lead.name } : {}),
   };
   saveInteractiveSession(phone, session);
   console.log(
@@ -356,7 +377,8 @@ async function startInteractiveBooking(phone: string, initialService = ''): Prom
     if (service) await sendBranchButtons(phone);
     else await sendPetServiceMenu(phone);
   } else {
-    await sendClinicServiceMenu(phone);
+    if (service) await sendDateList(phone, 'Pick Date');
+    else await sendClinicServiceMenu(phone);
   }
 }
 
@@ -589,8 +611,17 @@ async function handleInteractiveText(
     // User is editing a detail before confirming — keep everything else.
     const lower = text.toLowerCase();
     const value = text.split(/\s*[-:]\s*/).pop()?.trim() || text;
-    if (/breed|dog|pet details/.test(lower) && value) session.dogNameBreed = value;
-    else if (/branch/.test(lower)) {
+    if (/time|morning|afternoon|evening/.test(lower) && session.niche === 'clinic') {
+      session.time = /morning/.test(lower)
+        ? 'Morning'
+        : /afternoon/.test(lower)
+          ? 'Afternoon'
+          : /evening/.test(lower)
+            ? 'Evening'
+            : value;
+    } else if (/breed|dog|pet details/.test(lower) && value) {
+      session.dogNameBreed = value;
+    } else if (/branch/.test(lower)) {
       session.branch = /kudlu/i.test(text)
         ? 'Kudlu'
         : /hsr/i.test(text)
@@ -600,16 +631,27 @@ async function handleInteractiveText(
       const match = text.match(/\d{4}-\d{2}-\d{2}/);
       if (match) session.date = match[0];
     } else if (/service/.test(lower)) {
-      const found = PET_SERVICE_OPTIONS.find((option) => lower.includes(option.title.toLowerCase()));
-      if (found) session.service = found.title;
+      if (session.niche === 'pet_boarding') {
+        const found = PET_SERVICE_OPTIONS.find((option) => lower.includes(option.title.toLowerCase()));
+        if (found) session.service = found.title;
+      } else {
+        const info = await getClinicInfo().catch((): ClinicInfo => ({}));
+        const services = String(info.services ?? '')
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean);
+        const found = services.find((item) => lower.includes(item.toLowerCase()));
+        if (found) session.service = found;
+      }
     } else if (/name/.test(lower) && value) {
       session.petParentName = value;
     }
     saveInteractiveSession(phone, session);
-    await sendSummaryConfirm(
-      phone,
-      `Updated: ${session.service ?? 'Pet service'} for ${session.dogNameBreed ?? 'pet'} at ${session.branch ?? 'branch'}, check-in ${session.date ?? 'date'} under ${session.petParentName}. Confirm?`,
-    );
+    const summary =
+      session.niche === 'clinic'
+        ? `Updated: ${session.service ?? 'Appointment'} on ${session.date ?? 'date'}, ${session.time ?? 'time'} for ${session.petParentName}. Confirm?`
+        : `Updated: ${session.service ?? 'Pet service'} for ${session.dogNameBreed ?? 'pet'} at ${session.branch ?? 'branch'}, check-in ${session.date ?? 'date'} under ${session.petParentName}. Confirm?`;
+    await sendSummaryConfirm(phone, summary);
     return true;
   }
 
@@ -934,12 +976,10 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       if (!name) {
         reply = 'What is your name for the appointment?';
       } else if (!explicitlyOffered) {
-        reply = offered.length
-          ? `Which time works better — ${offered
-              .slice(0, 2)
-              .map((slot) => `${slot.date} ${slot.time}`)
-              .join(' or ')}? Please pick one.`
-          : 'Please tell me which date and time you want, and our staff will confirm.';
+        saveInteractiveSession(phone, { niche: 'clinic', step: 'date', petParentName: name });
+        await sendDateList(phone, 'Pick Date');
+        skipReplySend = true;
+        reply = '[menu: date]';
         status = 'contacted';
       } else {
         const booked = await bookSlot(date, time, phone, name);
@@ -954,17 +994,15 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
           saveOfferedSlots(phone, []);
           await upsertLead(phone, { name, lastMessage: reply, status });
         } else {
-          const slots = await getFreeSlots(3);
-          reply = slots.length
-            ? `Sorry, that slot was just taken. Other available slots: ${slots
-                .map((slot) => `${slot.date} ${slot.time}`)
-                .join(', ')}.`
-            : 'Sorry, that slot was just taken. Our staff will help you find another time.';
+          saveInteractiveSession(phone, { niche: 'clinic', step: 'date', petParentName: name });
+          await sendDateList(phone, 'Pick Date');
+          skipReplySend = true;
+          reply = '[menu: date]';
         }
       }
     } else if (decision.intent === 'booking') {
       // Clinic mode uses the same interactive menu instead of a text question.
-      await startInteractiveBooking(phone);
+      await startInteractiveBooking(phone, text);
       skipReplySend = true;
       reply = '[menu: service]';
     } else if (decision.needsHuman) {

@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   clearInteractiveSession: vi.fn(),
   sendInteractiveButtons: vi.fn(),
   sendInteractiveList: vi.fn(),
+  getClinicInfo: vi.fn(),
 }));
 
 vi.mock('../src/db', () => ({
@@ -54,7 +55,7 @@ vi.mock('../src/sheets', () => ({
   getLead: vi.fn(async () => null),
   bookSlot: mocks.bookSlot,
   getFreeSlots: vi.fn(async () => []),
-  getClinicInfo: vi.fn(async () => ({ phone: '912222222222' })),
+  getClinicInfo: mocks.getClinicInfo,
   getBookedSlotsForDate: vi.fn(async () => []),
   getLeads: vi.fn(async () => []),
   getPetBusinessInfo: vi.fn(async () => ({ info: {}, branches: [], services: [] })),
@@ -97,6 +98,7 @@ describe('production guards', () => {
     mocks.countBotRepliesSince.mockReturnValue(0);
     mocks.getOfferedSlots.mockReturnValue([]);
     mocks.markMessageProcessed.mockReturnValue(false);
+    mocks.getClinicInfo.mockResolvedValue({ phone: '912222222222', services: 'Cleaning, Implant' });
     mocks.getPetDraft.mockReturnValue(null);
     mocks.getInteractiveSession.mockReturnValue(null);
     mocks.sendInteractiveButtons.mockResolvedValue(true);
@@ -135,7 +137,11 @@ describe('production guards', () => {
     await handleMessage({ from: PHONE, text: 'yes' });
 
     expect(mocks.bookSlot).not.toHaveBeenCalled();
-    expect(String(mocks.sendText.mock.calls[0][1])).toContain('Which time');
+    expect(mocks.sendInteractiveList).toHaveBeenCalled();
+    expect(mocks.saveInteractiveSession).toHaveBeenCalledWith(
+      PHONE,
+      expect.objectContaining({ niche: 'clinic', step: 'date' }),
+    );
   });
 
   it('does not replace a normal pet FAQ answer with a booking question', async () => {
@@ -300,6 +306,20 @@ describe('production guards', () => {
       expect.objectContaining({ step: 'branch', service: 'Pet Grooming' }),
     );
     expect(mocks.sendInteractiveButtons).toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('prefills clinic service from text and opens the date list', async () => {
+    process.env.BOT_NICHE = 'clinic';
+
+    await handleMessage({ from: PHONE, text: 'I want a cleaning appointment' });
+
+    expect(mocks.saveInteractiveSession).toHaveBeenCalledWith(
+      PHONE,
+      expect.objectContaining({ niche: 'clinic', step: 'date', service: 'Cleaning' }),
+    );
+    expect(mocks.sendInteractiveList).toHaveBeenCalled();
     expect(mocks.generateDecision).not.toHaveBeenCalled();
     process.env.BOT_NICHE = 'clinic';
   });
