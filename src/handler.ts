@@ -916,11 +916,15 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
     }
     if (interactiveSession) {
       if (await handleInteractiveText(phone, interactiveSession, text)) return;
-    } else if (isFirstMessage || BOOKING_PATTERN.test(text)) {
+    } else if (isFirstMessage) {
+      // ABSOLUTE RULE: Any first message from a user opens the interactive service menu.
+      await startInteractiveBooking(phone, '', true);
+      return;
+    } else if (BOOKING_PATTERN.test(text)) {
       await startInteractiveBooking(
         phone,
         SERVICE_MENTION_PATTERN.test(text) ? text : '',
-        isFirstMessage,
+        false,
       );
       return;
     }
