@@ -79,9 +79,9 @@ const BRANCH_OPTIONS = [
   { id: 'branch_kudlu', title: 'Kudlu' },
 ];
 const TIME_OPTIONS = [
-  { id: 'time_morning', title: 'Morning' },
-  { id: 'time_afternoon', title: 'Afternoon' },
-  { id: 'time_evening', title: 'Evening' },
+  { id: 'time_morning', title: 'Morning (10am-12pm)' },
+  { id: 'time_afternoon', title: 'Afternoon (12pm-4pm)' },
+  { id: 'time_evening', title: 'Evening (4pm-8pm)' },
 ];
 const BOOKING_PATTERN =
   /\b(book|booking|appointment|reserve|slot|availability|enquir|enquiry|regarding|called|looking for|need|want)\b/i;
@@ -562,7 +562,10 @@ async function handleInteractiveSelection(
       session.date = selection.value;
       session.step = 'name_dog';
       saveInteractiveSession(phone, session);
-      await sendText(phone, 'Please send your name and your dog’s name & breed, e.g. "Prakash, Husky Simba".');
+      await sendText(
+        phone,
+        `Great, ${session.service} at ${session.branch} on ${session.date} selected! Please send your name and your dog’s name & breed, e.g. "Prakash, Husky Simba".`,
+      );
       return true;
     }
   } else {
