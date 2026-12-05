@@ -36,6 +36,7 @@ export interface InteractiveSession {
   serviceId?: string;
   branch?: string;
   date?: string;
+  checkOutDate?: string;
   time?: string;
   petParentName?: string;
   dogNameBreed?: string;

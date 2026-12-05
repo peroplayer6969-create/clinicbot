@@ -229,7 +229,7 @@ describe('production guards', () => {
     process.env.BOT_NICHE = 'clinic';
   });
 
-  it('asks only for missing fields, not ones already known', async () => {
+  it('uses an interactive menu to ask only for missing fields', async () => {
     process.env.BOT_NICHE = 'pet_boarding';
     mocks.generateDecision.mockResolvedValue({
       reply: 'Sure.',
@@ -250,10 +250,43 @@ describe('production guards', () => {
 
     await handleMessage({ from: PHONE, text: 'which branch' });
 
-    const reply = String(mocks.sendText.mock.calls[0][1]);
-    expect(reply).toContain('Which branch');
-    expect(reply).not.toContain('Which service');
-    expect(reply).not.toContain("What's your name");
+    expect(mocks.sendInteractiveButtons).toHaveBeenCalled();
+    expect(mocks.saveInteractiveSession).toHaveBeenCalledWith(
+      PHONE,
+      expect.objectContaining({
+        step: 'branch',
+        service: 'Pet Grooming',
+        petParentName: 'Kabir',
+        dogNameBreed: 'Kulfi Indie',
+      }),
+    );
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('uses text only for free-text fields such as name and breed', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+    mocks.generateDecision.mockResolvedValue({
+      reply: 'Sure.',
+      needsHuman: false,
+      intent: 'booking',
+      booking: null,
+      petBooking: {
+        petParentName: '',
+        dogNameBreed: '',
+        service: 'Pet Grooming',
+        branch: 'Kudlu',
+        checkInDate: '2026-12-10',
+        checkOutDate: '',
+        notes: '',
+        confirmed: false,
+      },
+    });
+
+    await handleMessage({ from: PHONE, text: 'hello' });
+
+    expect(String(mocks.sendText.mock.calls[0][1])).toContain("What's your name");
+    expect(mocks.sendInteractiveButtons).not.toHaveBeenCalled();
     process.env.BOT_NICHE = 'clinic';
   });
 

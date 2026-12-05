@@ -623,6 +623,53 @@ async function handleInteractiveText(
   return true;
 }
 
+function petStepForMissing(missing: string[]): InteractiveSession['step'] {
+  const first = missing[0];
+  if (first === 'service') return 'service';
+  if (first === 'branch') return 'branch';
+  if (first === 'checkInDate' || first === 'checkOutDate' || first === 'notes') return 'date';
+  return 'name_dog';
+}
+
+function sessionFromPetBooking(
+  booking: PetBooking,
+  step: InteractiveSession['step'],
+): InteractiveSession {
+  return {
+    niche: 'pet_boarding',
+    step,
+    ...(booking.service ? { service: booking.service } : {}),
+    ...(booking.branch ? { branch: booking.branch } : {}),
+    ...(booking.checkInDate ? { date: booking.checkInDate } : {}),
+    ...(booking.checkOutDate ? { checkOutDate: booking.checkOutDate } : {}),
+    ...(booking.petParentName ? { petParentName: booking.petParentName } : {}),
+    ...(booking.dogNameBreed ? { dogNameBreed: booking.dogNameBreed } : {}),
+    ...(booking.notes ? { notes: booking.notes } : {}),
+  };
+}
+
+/** Ask the next missing detail through an interactive menu wherever possible. */
+async function promptPetStep(
+  phone: string,
+  session: InteractiveSession,
+  missing: string[],
+): Promise<boolean> {
+  if (session.step === 'service') {
+    await sendPetServiceMenu(phone);
+    return true;
+  }
+  if (session.step === 'branch') {
+    await sendBranchButtons(phone);
+    return true;
+  }
+  if (session.step === 'date') {
+    await sendDateList(phone);
+    return true;
+  }
+  await sendText(phone, petQuestionFor(missing));
+  return false;
+}
+
 /**
  * PET_BOARDING_MODE: collect booking details over turns, then append a row to
  * the Bookings tab once the parent confirms. Clinic booking code is untouched.
@@ -630,7 +677,7 @@ async function handleInteractiveText(
 async function processPetFlow(
   phone: string,
   decision: AiDecision,
-): Promise<{ reply: string; status: LeadStatus } | null> {
+): Promise<{ reply: string; status: LeadStatus; sentInteractive?: boolean } | null> {
   const draft = getPetDraft(phone);
   const collecting = decision.intent === 'booking' || draft !== null;
   if (!collecting) return null;
@@ -642,9 +689,18 @@ async function processPetFlow(
 
   if (missing.length) {
     savePetDraft(phone, { ...merged, confirmed: false });
-    const question = petQuestionFor(missing);
-    console.log(`[Pet] grouped question for ${phone}: ${question}`);
-    return { reply: question, status: 'contacted' };
+    const step = petStepForMissing(missing);
+    const session = sessionFromPetBooking(merged, step);
+    saveInteractiveSession(phone, session);
+    const sentInteractive = await promptPetStep(phone, session, missing);
+    console.log(
+      `[Pet] prompted ${phone} via ${sentInteractive ? `interactive ${step}` : 'text'}: ${missing.join(', ')}`,
+    );
+    return {
+      reply: sentInteractive ? `[menu: ${step}]` : petQuestionFor(missing),
+      status: 'contacted',
+      sentInteractive,
+    };
   }
 
   if (!merged.confirmed) {
@@ -849,6 +905,7 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
     }
 
     let reply = String(decision.reply || '').trim() || holdingReply();
+    let skipReplySend = false;
     // Once the bot has answered, the lead is no longer just "new"; keep a
     // confirmed booking intact unless this message changes it.
     let status: LeadStatus = leadInfo.previousStatus === 'booked' ? 'booked' : 'contacted';
@@ -858,6 +915,7 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       if (petResult) {
         reply = petResult.reply;
         status = petResult.status;
+        skipReplySend = Boolean(petResult.sentInteractive);
       } else if (decision.needsHuman) {
         status = 'needs_human';
       }
@@ -905,19 +963,25 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
         }
       }
     } else if (decision.intent === 'booking') {
-      // Remember exactly what we offered so "yes"/"first one" cannot book.
-      saveOfferedSlots(phone, await getFreeSlots(3));
+      // Clinic mode uses the same interactive menu instead of a text question.
+      await startInteractiveBooking(phone);
+      skipReplySend = true;
+      reply = '[menu: service]';
     } else if (decision.needsHuman) {
       status = 'needs_human';
     }
 
-    console.log(`[STEP 5] sending reply to ${phone}`);
-    const sendOk = await sendText(phone, reply, (info) => {
-      console.log(
-        `[STEP 5] send result recipient=${phone} httpStatus=${info.status ?? 'n/a'} body=${truncate(info.body ?? '')}`,
-      );
-    });
-    console.log(`[STEP 5] sendText returned ${sendOk}`);
+    if (skipReplySend) {
+      console.log(`[STEP 5] interactive prompt already sent to ${phone}`);
+    } else {
+      console.log(`[STEP 5] sending reply to ${phone}`);
+      const sendOk = await sendText(phone, reply, (info) => {
+        console.log(
+          `[STEP 5] send result recipient=${phone} httpStatus=${info.status ?? 'n/a'} body=${truncate(info.body ?? '')}`,
+        );
+      });
+      console.log(`[STEP 5] sendText returned ${sendOk}`);
+    }
     addMessage(phone, 'assistant', reply);
 
     const finalStatus = leadInfo.isNew ? 'new' : leadInfo.previousStatus ?? 'contacted';
