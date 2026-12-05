@@ -916,15 +916,17 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
     }
     if (interactiveSession) {
       if (await handleInteractiveText(phone, interactiveSession, text)) return;
-    } else if (isFirstMessage) {
-      // ABSOLUTE RULE: Any first message from a user opens the interactive service menu.
-      await startInteractiveBooking(phone, '', true);
-      return;
-    } else if (BOOKING_PATTERN.test(text)) {
+    }
+
+    // If the message is a pure FAQ/greeting (and not booking/enquiry/first message),
+    // let Gemini answer. Otherwise, start/continue booking.
+    if (!isFirstMessage && !BOOKING_PATTERN.test(text) && !SERVICE_MENTION_PATTERN.test(text)) {
+      // Fall through to Gemini for general questions
+    } else {
       await startInteractiveBooking(
         phone,
         SERVICE_MENTION_PATTERN.test(text) ? text : '',
-        false,
+        isFirstMessage,
       );
       return;
     }

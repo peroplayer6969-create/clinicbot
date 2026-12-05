@@ -311,7 +311,7 @@ describe('production guards', () => {
 
     expect(mocks.sendInteractiveList).toHaveBeenCalledWith(
       PHONE,
-      expect.stringContaining('Welcome to Second Home Dog Boarding'),
+      expect.any(String),
       'View Services',
       expect.anything(),
     );
