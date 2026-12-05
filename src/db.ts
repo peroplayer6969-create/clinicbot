@@ -27,6 +27,20 @@ export interface PetDraft {
   notes: string;
   confirmed: boolean;
 }
+/** Deterministic state for button/list driven bookings. */
+export interface InteractiveSession {
+  niche: 'pet_boarding' | 'clinic';
+  step: 'service' | 'branch' | 'date' | 'name_dog' | 'time' | 'confirm' | 'done';
+  service?: string;
+  serviceId?: string;
+  branch?: string;
+  date?: string;
+  time?: string;
+  petParentName?: string;
+  dogNameBreed?: string;
+  notes?: string;
+  updatedAt?: string;
+}
 
 let instance: Database.Database | null = null;
 
@@ -63,6 +77,11 @@ function getDb(): Database.Database {
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS pet_drafts (
+      phone      TEXT PRIMARY KEY,
+      data       TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS interactive_state (
       phone      TEXT PRIMARY KEY,
       data       TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -309,5 +328,42 @@ export function clearPetDraft(phone: string): void {
     getDb().prepare('DELETE FROM pet_drafts WHERE phone = ?').run(phone);
   } catch (err) {
     console.error(`[DB] clearPetDraft failed: ${errorMessage(err)}`);
+  }
+}
+
+export function getInteractiveSession(phone: string): InteractiveSession | null {
+  try {
+    const row = getDb()
+      .prepare('SELECT data FROM interactive_state WHERE phone = ?')
+      .get(phone) as { data: string } | undefined;
+    if (!row?.data) return null;
+    const parsed: unknown = JSON.parse(row.data);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as InteractiveSession;
+  } catch (err) {
+    console.error(`[DB] getInteractiveSession failed: ${errorMessage(err)}`);
+    return null;
+  }
+}
+
+export function saveInteractiveSession(phone: string, session: InteractiveSession): void {
+  try {
+    const stamped = { ...session, updatedAt: new Date().toISOString() };
+    getDb()
+      .prepare(
+        `INSERT INTO interactive_state (phone, data, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(phone) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+      )
+      .run(phone, JSON.stringify(stamped), stamped.updatedAt);
+  } catch (err) {
+    console.error(`[DB] saveInteractiveSession failed: ${errorMessage(err)}`);
+  }
+}
+
+export function clearInteractiveSession(phone: string): void {
+  try {
+    getDb().prepare('DELETE FROM interactive_state WHERE phone = ?').run(phone);
+  } catch (err) {
+    console.error(`[DB] clearInteractiveSession failed: ${errorMessage(err)}`);
   }
 }

@@ -14,6 +14,8 @@ vi.mock('@google/genai', () => ({
 vi.mock('../src/whatsapp', () => ({
   sendText: mocks.sendText,
   sendTemplate: vi.fn(async () => false),
+  sendInteractiveButtons: vi.fn(async () => true),
+  sendInteractiveList: vi.fn(async () => true),
 }));
 
 vi.mock('../src/sheets', () => ({
@@ -29,6 +31,7 @@ vi.mock('../src/sheets', () => ({
   getBookedSlotsForDate: vi.fn(async () => []),
   getLeads: vi.fn(async () => []),
   getPetBusinessInfo: vi.fn(async () => ({ info: {}, branches: [], services: [] })),
+  getFreeSlotsForDate: vi.fn(async () => []),
   appendPetBooking: vi.fn(async () => true),
   normalizeSlotDate: (value: string) => String(value ?? '').trim(),
   normalizeSlotTime: (value: string) => String(value ?? '').trim(),
@@ -47,6 +50,9 @@ vi.mock('../src/db', () => ({
   saveOfferedSlots: vi.fn(),
   isOptedOut: vi.fn(() => false),
   setOptedOut: vi.fn(),
+  getInteractiveSession: vi.fn(() => null),
+  saveInteractiveSession: vi.fn(),
+  clearInteractiveSession: vi.fn(),
   getPetDraft: vi.fn(() => null),
   savePetDraft: vi.fn(),
   clearPetDraft: vi.fn(),

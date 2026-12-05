@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import express, { type Request, type Response } from 'express';
 import { optionalEnv, staffWhatsapp } from './config';
 import { handleMessage, normalizePhone } from './handler';
+import { parseInteractiveId, type InteractiveSelection } from './interactive';
 import {
   clearRecentBotReplies,
   markMessageProcessed,
@@ -74,6 +75,11 @@ interface WAMessage {
   from?: string;
   type?: string;
   text?: { body?: string };
+  interactive?: {
+    type?: string;
+    button_reply?: { id?: string; title?: string };
+    list_reply?: { id?: string; title?: string };
+  };
 }
 interface WAWebhookPayload {
   object?: string;
@@ -92,6 +98,20 @@ function isWebhookPayload(body: unknown): body is WAWebhookPayload {
   return (
     candidate.object === 'whatsapp_business_account' && Array.isArray(candidate.entry)
   );
+}
+
+/** Extract a button/list reply from an interactive WhatsApp message. */
+export function parseWebhookInteractive(message: WAMessage): InteractiveSelection | null {
+  if (message.type !== 'interactive' || !message.interactive) return null;
+  if (message.interactive.type === 'button_reply' && message.interactive.button_reply) {
+    const reply = message.interactive.button_reply;
+    return parseInteractiveId(String(reply.id ?? ''), String(reply.title ?? ''), 'button');
+  }
+  if (message.interactive.type === 'list_reply' && message.interactive.list_reply) {
+    const reply = message.interactive.list_reply;
+    return parseInteractiveId(String(reply.id ?? ''), String(reply.title ?? ''), 'list');
+  }
+  return null;
 }
 
 /** Validate and process a webhook after the HTTP 200 has already been sent. */
@@ -124,10 +144,20 @@ export async function processWebhook(body: unknown): Promise<void> {
           const text = typeof message.text?.body === 'string' ? message.text.body.trim() : '';
           if (!text) continue;
           enqueueText(from, text);
+        } else if (type === 'interactive') {
+          const selection = parseWebhookInteractive(message);
+          if (!selection) {
+            console.log('[Webhook] ignored interactive message with no button/list reply');
+            continue;
+          }
+          console.log(
+            `[Webhook] interactive ${selection.source}: id=${selection.id} title=${selection.title} prefix=${selection.prefix}`,
+          );
+          await handleMessage({ from, text: selection.title, interactive: selection });
         } else if (['image', 'audio', 'video', 'document'].includes(type)) {
           await sendText(from, NON_TEXT_REPLY);
         } else {
-          // reactions, stickers, locations, interactive, buttons, system events
+          // reactions, stickers, locations, buttons, system events
           console.log(`[Webhook] ignored non-question type: ${type}`);
         }
       }

@@ -356,6 +356,17 @@ export async function getFreeSlots(limit = 3): Promise<SlotSuggestion[]> {
   }
 }
 
+/** Upcoming free slots on one date, sorted by time. */
+export async function getFreeSlotsForDate(date: string, limit = 10): Promise<SlotSuggestion[]> {
+  try {
+    const slots = await getFreeSlots(200);
+    return slots.filter((slot) => slot.date === normalizeSlotDate(date)).slice(0, limit);
+  } catch (err) {
+    console.error(`[Sheets] getFreeSlotsForDate failed: ${errorMessage(err)}`);
+    return [];
+  }
+}
+
 export async function getBookedSlotsForDate(date: string): Promise<SlotRow[]> {
   try {
     const wanted = normalizeSlotDate(date);

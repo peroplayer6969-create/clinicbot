@@ -19,6 +19,8 @@ The editable business facts live in the Sheet tabs `PetInfo` (key/value), `PetBr
 Timestamp | Pet Parent Name | WhatsApp Number | Dog Name & Breed | Service | Branch | Check-in Date | Check-out Date | Notes / Special Requests
 ```
 
+Official WhatsApp **Interactive Messages** are supported: booking requests open a Service List Menu, then Branch Buttons, a Next-7-Days Date List, name/dog capture, and Confirm/Edit buttons. Button taps are handled deterministically in SQLite and never call Gemini. Free-text questions still go to Gemini and are answered from business data, then the current step is re-prompted. Clinic mode uses the same pattern with services from the `Clinic` tab, a date list, Morning/Afternoon/Evening buttons and Confirm/Edit. Sender helpers cap buttons at 3 (title ≤20), list rows at 10 (title ≤24, button label ≤20).
+
 Questions are grouped (2–3 details per message) so a booking closes in a few turns. All services — day care, boarding, grooming, pet taxi, training and birthdays — can be booked and are written to `Bookings`. Overnight boarding, grooming, training and Pet Taxi prices are never invented — the bot says the team will confirm and alerts staff. After every successful booking, staff receive a confirmation message with the customer number and service.
 
 To return to the dental bot, set `BOT_NICHE=clinic`. The original clinic prompt, `Clinic`/`Leads`/`Slots` mapping and slot booking all remain available.

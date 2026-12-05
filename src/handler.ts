@@ -12,8 +12,10 @@ import {
 import { botNiche, errorMessage, optionalEnv, staffWhatsapp } from './config';
 import {
   addMessage,
+  clearInteractiveSession,
   clearPetDraft,
   countBotRepliesSince,
+  getInteractiveSession,
   getOfferedSlots,
   getPetDraft,
   getRecent,
@@ -21,18 +23,22 @@ import {
   incrementOfftopic,
   isOptedOut,
   resetOfftopic,
+  saveInteractiveSession,
   saveOfferedSlots,
   savePetDraft,
   setOptedOut,
   setPaused,
+  type InteractiveSession,
   type PetDraft,
 } from './db';
+import type { InteractiveSelection } from './interactive';
 import { PET_BUSINESS, petPrimaryPhone } from './petBusiness';
 import {
   appendPetBooking,
   bookSlot,
   getClinicInfo,
   getFreeSlots,
+  getFreeSlotsForDate,
   getLead,
   getPetBusinessInfo,
   normalizeSlotDate,
@@ -41,7 +47,13 @@ import {
   type ClinicInfo,
   type LeadStatus,
 } from './sheets';
-import { sendTemplate, sendText } from './whatsapp';
+import { nextClinicDates } from './time';
+import {
+  sendInteractiveButtons,
+  sendInteractiveList,
+  sendTemplate,
+  sendText,
+} from './whatsapp';
 
 const MAX_REPLIES_PER_DAY = Number(optionalEnv('MAX_REPLIES_PER_DAY', '100')) || 100;
 const MAX_REPLIES_PER_MINUTE = Number(optionalEnv('MAX_REPLIES_PER_MINUTE', '20')) || 20;
@@ -52,6 +64,38 @@ const OFFTOPIC_PATTERN =
 const AGGRESSION_PATTERN = /\b(aggressive|aggression|biting|bite|attack)\b/i;
 const OPT_OUT_REPLY =
   'You have been opted out of automated replies. Call us directly if you need anything.';
+
+const PET_SERVICE_OPTIONS = [
+  { id: 'svc_dog_boarding', title: 'Dog Boarding (Cage-free)' },
+  { id: 'svc_day_care_half', title: 'Day Care - Half (₹600)' },
+  { id: 'svc_day_care_full', title: 'Day Care - Full (₹1,000)' },
+  { id: 'svc_grooming', title: 'Pet Grooming' },
+  { id: 'svc_pet_taxi', title: 'Pet Taxi / Cab' },
+  { id: 'svc_training', title: 'Dog Training' },
+  { id: 'svc_birthday', title: 'Dog Birthday Party' },
+];
+const BRANCH_OPTIONS = [
+  { id: 'branch_hsr', title: 'HSR Layout' },
+  { id: 'branch_kudlu', title: 'Kudlu' },
+];
+const TIME_OPTIONS = [
+  { id: 'time_morning', title: 'Morning' },
+  { id: 'time_afternoon', title: 'Afternoon' },
+  { id: 'time_evening', title: 'Evening' },
+];
+const BOOKING_PATTERN = /\b(book|booking|appointment|reserve|slot|availability)\b/i;
+
+function sessionTitle(options: Array<{ id: string; title: string }>, id: string): string {
+  return options.find((option) => option.id === id)?.title ?? id;
+}
+
+function slug(value: string): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 40);
+}
 
 function truncate(value: unknown, max = 1200): string {
   const text = String(value ?? '');
@@ -68,6 +112,7 @@ export function normalizePhone(raw: string): string {
 export interface IncomingMessage {
   from: string;
   text: string;
+  interactive?: InteractiveSelection;
 }
 
 async function handleStaffCommand(staffPhone: string, text: string): Promise<void> {
@@ -197,6 +242,294 @@ async function notifyStaffBooking(phone: string, booking: PetBooking): Promise<v
   }. Check Google Sheets.`;
   const fallback = await sendText(staff, text.slice(0, 4000));
   console.log(`[Staff] booking alert to ${staff} via text: ${fallback ? 'sent' : 'failed'}`);
+}
+
+/* ------------------------- interactive booking flow ------------------------ */
+
+async function sendPetServiceMenu(phone: string): Promise<void> {
+  await sendInteractiveList(phone, 'What service would you like for your pet?', 'View Services', [
+    { title: 'Services', rows: PET_SERVICE_OPTIONS },
+  ]);
+  console.log(`[Interactive] service menu sent to ${phone}`);
+}
+
+async function sendBranchButtons(phone: string): Promise<void> {
+  await sendInteractiveButtons(phone, 'Which branch do you prefer?', BRANCH_OPTIONS);
+  console.log(`[Interactive] branch buttons sent to ${phone}`);
+}
+
+async function sendDateList(phone: string, label = 'Pick Check-in Date'): Promise<void> {
+  const rows = nextClinicDates(7).map((date) => ({ id: `date_${date.value}`, title: date.label }));
+  await sendInteractiveList(phone, 'Choose a date', label, [{ title: 'Next 7 days', rows }]);
+  console.log(`[Interactive] date list sent to ${phone}`);
+}
+
+async function sendTimeButtons(phone: string): Promise<void> {
+  await sendInteractiveButtons(phone, 'Preferred time?', TIME_OPTIONS);
+  console.log(`[Interactive] time buttons sent to ${phone}`);
+}
+
+async function sendSummaryConfirm(phone: string, summary: string): Promise<void> {
+  await sendInteractiveButtons(phone, summary, [
+    { id: 'confirm_yes', title: 'Confirm Booking' },
+    { id: 'confirm_edit', title: 'Edit Details' },
+  ]);
+  console.log(`[Interactive] confirm buttons sent to ${phone}`);
+}
+
+async function sendClinicServiceMenu(phone: string): Promise<void> {
+  const info = await getClinicInfo().catch((): ClinicInfo => ({}));
+  const services = String(info.services ?? '')
+    .split(',')
+    .map((service) => service.trim())
+    .filter(Boolean)
+    .slice(0, 7);
+  const options = (services.length ? services : ['Consultation', 'Cleaning']).map((service) => ({
+    id: `svc_${slug(service)}`,
+    title: service,
+  }));
+  await sendInteractiveList(phone, 'Which service do you need?', 'View Services', [
+    { title: 'Services', rows: options },
+  ]);
+  console.log(`[Interactive] clinic service menu sent to ${phone}`);
+}
+
+async function rePromptStep(phone: string, session: InteractiveSession): Promise<void> {
+  if (session.niche === 'pet_boarding') {
+    if (session.step === 'service') return sendPetServiceMenu(phone);
+    if (session.step === 'branch') return sendBranchButtons(phone);
+    if (session.step === 'date') return sendDateList(phone);
+    if (session.step === 'name_dog') {
+      await sendText(phone, 'Please send your name and your dog’s name & breed, e.g. "Prakash, Husky Simba".');
+      return;
+    }
+    if (session.step === 'time') return sendTimeButtons(phone);
+  } else {
+    if (session.step === 'service') return sendClinicServiceMenu(phone);
+    if (session.step === 'date') return sendDateList(phone, 'Pick Date');
+    if (session.step === 'time') return sendTimeButtons(phone);
+  }
+  await sendSummaryConfirm(phone, 'Please confirm or choose Edit Details.');
+}
+
+async function startInteractiveBooking(phone: string): Promise<void> {
+  const niche = botNiche() === 'clinic' ? 'clinic' : 'pet_boarding';
+  const session: InteractiveSession = { niche, step: 'service' };
+  saveInteractiveSession(phone, session);
+  console.log(`[Interactive] started ${niche} booking session for ${phone}`);
+  if (niche === 'pet_boarding') await sendPetServiceMenu(phone);
+  else await sendClinicServiceMenu(phone);
+}
+
+async function handlePetConfirm(phone: string, session: InteractiveSession): Promise<void> {
+  if (!session.petParentName || !session.dogNameBreed) {
+    await sendText(phone, 'Please send your name and your dog’s name & breed first.');
+    return;
+  }
+  const booking: PetBooking = {
+    petParentName: session.petParentName,
+    dogNameBreed: session.dogNameBreed,
+    service: session.service ?? 'Pet Service',
+    branch: session.branch ?? 'HSR Layout',
+    checkInDate: session.date ?? '',
+    checkOutDate: '',
+    notes: session.notes ?? '',
+    confirmed: true,
+  };
+  const written = await appendPetBooking({
+    timestamp: new Date().toISOString(),
+    petParentName: booking.petParentName,
+    whatsappNumber: phone,
+    dogNameBreed: booking.dogNameBreed,
+    service: booking.service,
+    branch: booking.branch,
+    checkInDate: booking.checkInDate,
+    checkOutDate: booking.checkOutDate,
+    notes: booking.notes,
+  });
+  if (!written) {
+    console.error(`[Interactive] pet booking write failed for ${phone}`);
+    await sendText(phone, 'Your booking could not be saved just now. Our team will confirm shortly.');
+    return;
+  }
+  clearInteractiveSession(phone);
+  clearPetDraft(phone);
+  await notifyStaffBooking(phone, booking);
+  console.log(`[Interactive] pet booking confirmed for ${phone} service=${booking.service}`);
+  await sendText(
+    phone,
+    `Confirmed! ${booking.service} for ${booking.dogNameBreed} at ${booking.branch}, check-in ${booking.checkInDate}. Check Google Sheets for details. Woof!`,
+  );
+}
+
+async function handleClinicConfirm(phone: string, session: InteractiveSession): Promise<void> {
+  if (!session.petParentName) {
+    await sendText(phone, 'What is your name for the appointment?');
+    return;
+  }
+  const slots = await getFreeSlotsForDate(session.date ?? '', 20);
+  const period = String(session.time ?? '').toLowerCase();
+  const slot = slots.find((candidate) => {
+    const hour = Number(candidate.time.split(':')[0]);
+    if (period.includes('morning')) return hour < 12;
+    if (period.includes('afternoon')) return hour >= 12 && hour < 17;
+    if (period.includes('evening')) return hour >= 17;
+    return true;
+  });
+  if (!slot) {
+    await sendText(phone, 'No free slots in that period. Please pick another time.');
+    await sendTimeButtons(phone);
+    return;
+  }
+  const booked = await bookSlot(slot.date, slot.time, phone, session.petParentName);
+  if (!booked) {
+    await sendText(phone, 'That slot was just taken. Please pick another time.');
+    await sendTimeButtons(phone);
+    return;
+  }
+  clearInteractiveSession(phone);
+  await upsertLead(phone, { name: session.petParentName, lastMessage: 'booked', status: 'booked' });
+  const info = await getClinicInfo().catch((): ClinicInfo => ({}));
+  const parts = [`Your appointment is confirmed for ${slot.date} at ${slot.time}.`];
+  if (info.clinic_name) parts.push(info.clinic_name);
+  if (info.address) parts.push(info.address);
+  console.log(`[Interactive] clinic booking confirmed for ${phone} ${slot.date} ${slot.time}`);
+  await sendText(phone, parts.join('\n'));
+}
+
+/** Button/list taps are handled deterministically — no Gemini call. */
+async function handleInteractiveSelection(
+  phone: string,
+  selection: InteractiveSelection,
+  existing: InteractiveSession | null,
+): Promise<boolean> {
+  let session = existing;
+  if (!session) {
+    if (selection.prefix !== 'svc') return false;
+    session = { niche: botNiche() === 'clinic' ? 'clinic' : 'pet_boarding', step: 'service' };
+  }
+  console.log(
+    `[Interactive] tap from ${phone}: step=${session.step} prefix=${selection.prefix} id=${selection.id}`,
+  );
+
+  if (selection.prefix === 'confirm') {
+    if (selection.value === 'edit') {
+      session.step = 'service';
+      saveInteractiveSession(phone, session);
+      if (session.niche === 'pet_boarding') await sendPetServiceMenu(phone);
+      else await sendClinicServiceMenu(phone);
+      return true;
+    }
+    if (selection.value === 'yes') {
+      if (session.niche === 'pet_boarding') await handlePetConfirm(phone, session);
+      else await handleClinicConfirm(phone, session);
+      return true;
+    }
+  }
+
+  if (session.niche === 'pet_boarding') {
+    if (session.step === 'service' && selection.prefix === 'svc') {
+      session.service = sessionTitle(PET_SERVICE_OPTIONS, selection.id);
+      session.serviceId = selection.value;
+      session.step = 'branch';
+      saveInteractiveSession(phone, session);
+      await sendBranchButtons(phone);
+      return true;
+    }
+    if (session.step === 'branch' && selection.prefix === 'branch') {
+      session.branch = sessionTitle(BRANCH_OPTIONS, selection.id);
+      session.step = 'date';
+      saveInteractiveSession(phone, session);
+      await sendDateList(phone);
+      return true;
+    }
+    if (session.step === 'date' && selection.prefix === 'date') {
+      session.date = selection.value;
+      session.step = 'name_dog';
+      saveInteractiveSession(phone, session);
+      await sendText(phone, 'Please send your name and your dog’s name & breed, e.g. "Prakash, Husky Simba".');
+      return true;
+    }
+  } else {
+    if (session.step === 'service' && selection.prefix === 'svc') {
+      session.service = selection.title || selection.value;
+      session.step = 'date';
+      saveInteractiveSession(phone, session);
+      await sendDateList(phone, 'Pick Date');
+      return true;
+    }
+    if (session.step === 'date' && selection.prefix === 'date') {
+      session.date = selection.value;
+      session.step = 'time';
+      saveInteractiveSession(phone, session);
+      await sendTimeButtons(phone);
+      return true;
+    }
+    if (session.step === 'time' && selection.prefix === 'time') {
+      session.time = sessionTitle(TIME_OPTIONS, selection.id);
+      session.step = 'confirm';
+      saveInteractiveSession(phone, session);
+      await sendSummaryConfirm(
+        phone,
+        `Please confirm: ${session.service ?? 'Appointment'} on ${session.date ?? ''}, ${session.time ?? ''}${
+          session.petParentName ? ` for ${session.petParentName}` : ''
+        }.`,
+      );
+      return true;
+    }
+  }
+
+  console.log(`[Interactive] unexpected tap, re-prompting current step`);
+  await rePromptStep(phone, session);
+  return true;
+}
+
+/** Free text during an interactive session: answer or capture text fields. */
+async function handleInteractiveText(
+  phone: string,
+  session: InteractiveSession,
+  text: string,
+): Promise<boolean> {
+  if (session.niche === 'pet_boarding' && session.step === 'name_dog') {
+    const decision = await generateDecision(phone, text, {
+      raw: (raw) => console.log(`[Interactive] Gemini raw: ${truncate(raw, 800)}`),
+      parsed: (parsed) => console.log(`[Interactive] Gemini parsed: ${truncate(JSON.stringify(parsed), 800)}`),
+    });
+    const name = decision.petBooking?.petParentName || (text.includes(',') ? text.split(',')[0].trim() : '');
+    const dog = decision.petBooking?.dogNameBreed || (text.includes(',') ? text.split(',').slice(1).join(',').trim() : '');
+    if (name) session.petParentName = name;
+    if (dog) session.dogNameBreed = dog;
+    if (decision.petBooking?.notes) session.notes = decision.petBooking.notes;
+    saveInteractiveSession(phone, session);
+
+    if (session.petParentName && session.dogNameBreed) {
+      session.step = 'confirm';
+      saveInteractiveSession(phone, session);
+      await sendSummaryConfirm(
+        phone,
+        `Please confirm: ${session.service ?? 'Pet service'} for ${session.dogNameBreed} at ${session.branch ?? 'HSR Layout'}, check-in ${session.date ?? ''} under ${session.petParentName}.`,
+      );
+      return true;
+    }
+    await sendText(phone, 'Please send your name and your dog’s name & breed together, e.g. "Prakash, Husky Simba".');
+    return true;
+  }
+
+  if (session.step === 'confirm' && !session.petParentName) {
+    session.petParentName = text;
+    saveInteractiveSession(phone, session);
+    await rePromptStep(phone, session);
+    return true;
+  }
+
+  // Free-form question: Gemini answers from petBusiness/clinic data, then we re-prompt.
+  const decision = await generateDecision(phone, text, {
+    raw: (raw) => console.log(`[Interactive] Gemini raw: ${truncate(raw, 800)}`),
+    parsed: (parsed) => console.log(`[Interactive] Gemini parsed: ${truncate(JSON.stringify(parsed), 800)}`),
+  });
+  await sendText(phone, decision.reply);
+  await rePromptStep(phone, session);
+  return true;
 }
 
 /**
@@ -349,6 +682,17 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
 
     if (await applyRateLimit(phone)) {
       await upsertLead(phone, { status: 'needs_human' });
+      return;
+    }
+
+    const interactiveSession = getInteractiveSession(phone);
+    if (message.interactive) {
+      if (await handleInteractiveSelection(phone, message.interactive, interactiveSession)) return;
+    }
+    if (interactiveSession) {
+      if (await handleInteractiveText(phone, interactiveSession, text)) return;
+    } else if (BOOKING_PATTERN.test(text)) {
+      await startInteractiveBooking(phone);
       return;
     }
 

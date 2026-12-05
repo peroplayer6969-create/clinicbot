@@ -13,6 +13,11 @@ const mocks = vi.hoisted(() => ({
   getPetDraft: vi.fn(),
   clearPetDraft: vi.fn(),
   appendPetBooking: vi.fn(),
+  getInteractiveSession: vi.fn(),
+  saveInteractiveSession: vi.fn(),
+  clearInteractiveSession: vi.fn(),
+  sendInteractiveButtons: vi.fn(),
+  sendInteractiveList: vi.fn(),
 }));
 
 vi.mock('../src/db', () => ({
@@ -28,6 +33,9 @@ vi.mock('../src/db', () => ({
   saveOfferedSlots: vi.fn(),
   isOptedOut: vi.fn(() => false),
   setOptedOut: vi.fn(),
+  getInteractiveSession: mocks.getInteractiveSession,
+  saveInteractiveSession: mocks.saveInteractiveSession,
+  clearInteractiveSession: mocks.clearInteractiveSession,
   markMessageProcessed: mocks.markMessageProcessed,
   getPetDraft: mocks.getPetDraft,
   savePetDraft: vi.fn(),
@@ -37,6 +45,8 @@ vi.mock('../src/db', () => ({
 vi.mock('../src/whatsapp', () => ({
   sendText: mocks.sendText,
   sendTemplate: mocks.sendTemplate,
+  sendInteractiveButtons: mocks.sendInteractiveButtons,
+  sendInteractiveList: mocks.sendInteractiveList,
 }));
 
 vi.mock('../src/sheets', () => ({
@@ -48,6 +58,7 @@ vi.mock('../src/sheets', () => ({
   getBookedSlotsForDate: vi.fn(async () => []),
   getLeads: vi.fn(async () => []),
   getPetBusinessInfo: vi.fn(async () => ({ info: {}, branches: [], services: [] })),
+  getFreeSlotsForDate: vi.fn(async () => []),
   appendPetBooking: mocks.appendPetBooking,
   normalizeSlotDate: (value: string) => String(value ?? '').trim(),
   normalizeSlotTime: (value: string) => String(value ?? '').trim(),
@@ -87,6 +98,9 @@ describe('production guards', () => {
     mocks.getOfferedSlots.mockReturnValue([]);
     mocks.markMessageProcessed.mockReturnValue(false);
     mocks.getPetDraft.mockReturnValue(null);
+    mocks.getInteractiveSession.mockReturnValue(null);
+    mocks.sendInteractiveButtons.mockResolvedValue(true);
+    mocks.sendInteractiveList.mockResolvedValue(true);
     mocks.appendPetBooking.mockResolvedValue(true);
     mocks.generateDecision.mockResolvedValue({
       reply: 'Hello!',
@@ -145,30 +159,17 @@ describe('production guards', () => {
     process.env.BOT_NICHE = 'clinic';
   });
 
-  it('groups missing pet booking questions into one message', async () => {
+  it('starts the interactive service menu on a booking request', async () => {
     process.env.BOT_NICHE = 'pet_boarding';
-    mocks.generateDecision.mockResolvedValue({
-      reply: 'Sure, let us get the details.',
-      needsHuman: false,
-      intent: 'booking',
-      booking: null,
-      petBooking: {
-        petParentName: 'Prakash',
-        dogNameBreed: '',
-        service: '',
-        branch: '',
-        checkInDate: '',
-        checkOutDate: '',
-        notes: '',
-        confirmed: false,
-      },
-    });
 
     await handleMessage({ from: PHONE, text: 'I want to book' });
 
-    const reply = String(mocks.sendText.mock.calls[0][1]);
-    expect(reply).toContain("dog's name & breed");
-    expect(reply).not.toContain('Which branch');
+    expect(mocks.sendInteractiveList).toHaveBeenCalled();
+    expect(mocks.saveInteractiveSession).toHaveBeenCalledWith(
+      PHONE,
+      expect.objectContaining({ step: 'service' }),
+    );
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
     process.env.BOT_NICHE = 'clinic';
   });
 
@@ -200,6 +201,31 @@ describe('production guards', () => {
       'staff_booking_alert',
       expect.arrayContaining([PHONE, 'Pet Day Care']),
     );
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('handles a service button tap without calling Gemini', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+    mocks.getInteractiveSession.mockReturnValue({ niche: 'pet_boarding', step: 'service' });
+
+    await handleMessage({
+      from: PHONE,
+      text: 'Dog Boarding (Cage-free)',
+      interactive: {
+        id: 'svc_dog_boarding',
+        title: 'Dog Boarding (Cage-free)',
+        source: 'button',
+        prefix: 'svc',
+        value: 'dog_boarding',
+      },
+    });
+
+    expect(mocks.sendInteractiveButtons).toHaveBeenCalled();
+    expect(mocks.saveInteractiveSession).toHaveBeenCalledWith(
+      PHONE,
+      expect.objectContaining({ step: 'branch' }),
+    );
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
     process.env.BOT_NICHE = 'clinic';
   });
 

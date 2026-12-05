@@ -8,9 +8,28 @@ export interface SendTrace {
   status?: number | null;
   body?: string;
 }
+export interface InteractiveButton {
+  id: string;
+  title: string;
+}
+export interface InteractiveListRow {
+  id: string;
+  title: string;
+  description?: string;
+}
+export interface InteractiveListSection {
+  title?: string;
+  rows: InteractiveListRow[];
+}
 
 function truncate(value: string, max = 2000): string {
   return value.length > max ? `${value.slice(0, max)}…[truncated]` : value;
+}
+
+function fit(value: string, max: number): string {
+  const text = String(value ?? '').trim();
+  if (text.length <= max) return text;
+  return max <= 1 ? text.slice(0, max) : `${text.slice(0, max - 1)}…`;
 }
 
 /**
@@ -74,6 +93,89 @@ export async function sendText(
     },
     trace,
   );
+}
+
+/**
+ * Send up to 3 reply buttons. Titles are capped at 20 characters as required
+ * by Meta Cloud API and ChatMitra's WhatsApp implementation.
+ */
+export async function sendInteractiveButtons(
+  to: string,
+  bodyText: string,
+  buttons: InteractiveButton[],
+): Promise<boolean> {
+  if (!to || !bodyText || !buttons?.length) return false;
+
+  const clean = buttons.slice(0, 3).map((button) => ({
+    id: fit(button.id, 256),
+    title: fit(button.title, 20),
+  }));
+  console.log(`[WhatsApp] interactive buttons to=${to} count=${clean.length}`);
+
+  return postMessages({
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'button',
+      body: { text: fit(bodyText, 1024) },
+      action: {
+        buttons: clean.map((button) => ({
+          type: 'reply',
+          reply: { id: button.id, title: button.title },
+        })),
+      },
+    },
+  });
+}
+
+/**
+ * Send a list menu. Meta allows at most 10 rows across all sections; row
+ * titles are capped at 24 characters and the button label at 20.
+ */
+export async function sendInteractiveList(
+  to: string,
+  bodyText: string,
+  buttonLabel: string,
+  sections: InteractiveListSection[],
+): Promise<boolean> {
+  if (!to || !bodyText || !sections?.length) return false;
+
+  let remaining = 10;
+  const cleanSections: InteractiveListSection[] = [];
+  for (const section of sections) {
+    if (remaining <= 0) break;
+    const rows = (section.rows ?? [])
+      .slice(0, remaining)
+      .map((row) => ({
+        id: fit(row.id, 200),
+        title: fit(row.title, 24),
+        ...(row.description ? { description: fit(row.description, 72) } : {}),
+      }));
+    if (!rows.length) continue;
+    cleanSections.push({ ...(section.title ? { title: fit(section.title, 24) } : {}), rows });
+    remaining -= rows.length;
+  }
+  if (!cleanSections.length) return false;
+  console.log(
+    `[WhatsApp] interactive list to=${to} rows=${10 - remaining} sections=${cleanSections.length}`,
+  );
+
+  return postMessages({
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      body: { text: fit(bodyText, 1024) },
+      action: {
+        button: fit(buttonLabel, 20),
+        sections: cleanSections,
+      },
+    },
+  });
 }
 
 /**
