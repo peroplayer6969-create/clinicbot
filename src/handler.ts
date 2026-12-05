@@ -274,8 +274,11 @@ async function notifyStaffBooking(phone: string, booking: PetBooking): Promise<v
 
 /* ------------------------- interactive booking flow ------------------------ */
 
-async function sendPetServiceMenu(phone: string): Promise<void> {
-  await sendInteractiveList(phone, 'What service would you like for your pet?', 'View Services', [
+async function sendPetServiceMenu(
+  phone: string,
+  bodyText = 'What service would you like for your pet?',
+): Promise<void> {
+  await sendInteractiveList(phone, bodyText, 'View Services', [
     { title: 'Services', rows: PET_SERVICE_OPTIONS },
   ]);
   console.log(`[Interactive] service menu sent to ${phone}`);
@@ -305,7 +308,10 @@ async function sendSummaryConfirm(phone: string, summary: string): Promise<void>
   console.log(`[Interactive] confirm buttons sent to ${phone}`);
 }
 
-async function sendClinicServiceMenu(phone: string): Promise<void> {
+async function sendClinicServiceMenu(
+  phone: string,
+  bodyText = 'Which service do you need?',
+): Promise<void> {
   const info = await getClinicInfo().catch((): ClinicInfo => ({}));
   const services = String(info.services ?? '')
     .split(',')
@@ -316,7 +322,7 @@ async function sendClinicServiceMenu(phone: string): Promise<void> {
     id: `svc_${slug(service)}`,
     title: service,
   }));
-  await sendInteractiveList(phone, 'Which service do you need?', 'View Services', [
+  await sendInteractiveList(phone, bodyText, 'View Services', [
     { title: 'Services', rows: options },
   ]);
   console.log(`[Interactive] clinic service menu sent to ${phone}`);
@@ -340,7 +346,11 @@ async function rePromptStep(phone: string, session: InteractiveSession): Promise
   await sendSummaryConfirm(phone, 'Please confirm or choose Edit Details.');
 }
 
-async function startInteractiveBooking(phone: string, initialService = ''): Promise<void> {
+async function startInteractiveBooking(
+  phone: string,
+  initialService = '',
+  welcome = false,
+): Promise<void> {
   const niche = botNiche() === 'clinic' ? 'clinic' : 'pet_boarding';
   let service = '';
   if (niche === 'pet_boarding') {
@@ -373,12 +383,24 @@ async function startInteractiveBooking(phone: string, initialService = ''): Prom
   console.log(
     `[Interactive] started ${niche} booking session for ${phone} step=${session.step} service=${service || '(none)'}`,
   );
+  const welcomePet =
+    'Welcome to Second Home Dog Boarding! 🐾 What service would you like for your pet?';
+  const welcomeClinic = 'Welcome! Which service would you like to book?';
+
   if (niche === 'pet_boarding') {
-    if (service) await sendBranchButtons(phone);
-    else await sendPetServiceMenu(phone);
+    if (service) {
+      if (welcome) await sendText(phone, `Welcome to Second Home Dog Boarding! 🐾`);
+      await sendBranchButtons(phone);
+    } else {
+      await sendPetServiceMenu(phone, welcome ? welcomePet : undefined);
+    }
   } else {
-    if (service) await sendDateList(phone, 'Pick Date');
-    else await sendClinicServiceMenu(phone);
+    if (service) {
+      if (welcome) await sendText(phone, 'Welcome! Let us pick a date for your appointment.');
+      await sendDateList(phone, 'Pick Date');
+    } else {
+      await sendClinicServiceMenu(phone, welcome ? welcomeClinic : undefined);
+    }
   }
 }
 
@@ -853,6 +875,11 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       return;
     }
 
+    // Computed before the incoming message is stored. Any first-ever message
+    // opens the interactive menu with a welcome line.
+    const isFirstMessage = getRecent(phone, 1).length === 0;
+    console.log(`[STEP 1b] first message for ${phone}: ${isFirstMessage}`);
+
     // getState is a pure read, so reading it once here only adds logging.
     const paused = getState(phone).bot_paused;
     console.log(`[STEP 2] pause state for ${phone}: ${paused ? 'PAUSED' : 'ACTIVE'}`);
@@ -886,8 +913,12 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
     }
     if (interactiveSession) {
       if (await handleInteractiveText(phone, interactiveSession, text)) return;
-    } else if (BOOKING_PATTERN.test(text)) {
-      await startInteractiveBooking(phone, SERVICE_MENTION_PATTERN.test(text) ? text : '');
+    } else if (isFirstMessage || BOOKING_PATTERN.test(text)) {
+      await startInteractiveBooking(
+        phone,
+        SERVICE_MENTION_PATTERN.test(text) ? text : '',
+        isFirstMessage,
+      );
       return;
     }
 

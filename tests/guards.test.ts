@@ -19,11 +19,12 @@ const mocks = vi.hoisted(() => ({
   sendInteractiveButtons: vi.fn(),
   sendInteractiveList: vi.fn(),
   getClinicInfo: vi.fn(),
+  getRecent: vi.fn(),
 }));
 
 vi.mock('../src/db', () => ({
   addMessage: vi.fn(),
-  getRecent: vi.fn(() => []),
+  getRecent: mocks.getRecent,
   getState: vi.fn(() => ({ bot_paused: false })),
   setPaused: mocks.setPaused,
   getMessageCountSince: vi.fn(() => 0),
@@ -99,6 +100,8 @@ describe('production guards', () => {
     mocks.getOfferedSlots.mockReturnValue([]);
     mocks.markMessageProcessed.mockReturnValue(false);
     mocks.getClinicInfo.mockResolvedValue({ phone: '912222222222', services: 'Cleaning, Implant' });
+    // Most tests exercise a returning customer; first-message tests override this.
+    mocks.getRecent.mockReturnValue([{ role: 'user', content: 'hello' }]);
     mocks.getPetDraft.mockReturnValue(null);
     mocks.getInteractiveSession.mockReturnValue(null);
     mocks.sendInteractiveButtons.mockResolvedValue(true);
@@ -295,6 +298,31 @@ describe('production guards', () => {
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
     expect(mocks.sendInteractiveButtons).not.toHaveBeenCalled();
     process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('opens a welcome service menu on the very first message', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+    mocks.getRecent.mockReturnValue([]);
+
+    await handleMessage({ from: PHONE, text: 'hello' });
+
+    expect(mocks.sendInteractiveList).toHaveBeenCalledWith(
+      PHONE,
+      expect.stringContaining('Welcome to Second Home Dog Boarding'),
+      'View Services',
+      expect.anything(),
+    );
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('does not reopen the menu on later messages', async () => {
+    mocks.getRecent.mockReturnValue([{ role: 'user', content: 'hello' }]);
+
+    await handleMessage({ from: PHONE, text: 'how are you?' });
+
+    expect(mocks.sendInteractiveList).not.toHaveBeenCalled();
+    expect(mocks.sendText).toHaveBeenCalled();
   });
 
   it('opens the service menu for a vague enquiry without asking a name first', async () => {
