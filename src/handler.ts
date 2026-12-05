@@ -84,7 +84,7 @@ const TIME_OPTIONS = [
   { id: 'time_evening', title: 'Evening' },
 ];
 const BOOKING_PATTERN =
-  /\b(book|booking|appointment|reserve|slot|availability|regarding|called|looking for|need|want)\b/i;
+  /\b(book|booking|appointment|reserve|slot|availability|enquir|enquiry|regarding|called|looking for|need|want)\b/i;
 const SERVICE_MENTION_PATTERN =
   /\b(boarding|day ?care|grooming|pet taxi|taxi|cab|training|birthday|cleaning|consultation|implant|aligner|root canal|whitening|filling|extraction|check-?up)\b/i;
 
@@ -666,10 +666,16 @@ async function handleInteractiveText(
 }
 
 function petStepForMissing(missing: string[]): InteractiveSession['step'] {
-  const first = missing[0];
-  if (first === 'service') return 'service';
-  if (first === 'branch') return 'branch';
-  if (first === 'checkInDate' || first === 'checkOutDate' || first === 'notes') return 'date';
+  // Structured fields go through menus first; free-text fields come last.
+  if (missing.includes('service')) return 'service';
+  if (missing.includes('branch')) return 'branch';
+  if (
+    missing.includes('checkInDate') ||
+    missing.includes('checkOutDate') ||
+    missing.includes('notes')
+  ) {
+    return 'date';
+  }
   return 'name_dog';
 }
 
@@ -708,7 +714,7 @@ async function promptPetStep(
     await sendDateList(phone);
     return true;
   }
-  await sendText(phone, petQuestionFor(missing));
+  // Free-text fields are returned to the main handler so they are sent once.
   return false;
 }
 
@@ -880,10 +886,7 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
     }
     if (interactiveSession) {
       if (await handleInteractiveText(phone, interactiveSession, text)) return;
-    } else if (
-      BOOKING_PATTERN.test(text) &&
-      (SERVICE_MENTION_PATTERN.test(text) || /\b(book|booking|appointment|reserve|slot|availability)\b/i.test(text))
-    ) {
+    } else if (BOOKING_PATTERN.test(text)) {
       await startInteractiveBooking(phone, SERVICE_MENTION_PATTERN.test(text) ? text : '');
       return;
     }

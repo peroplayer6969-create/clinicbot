@@ -292,7 +292,19 @@ describe('production guards', () => {
     await handleMessage({ from: PHONE, text: 'hello' });
 
     expect(String(mocks.sendText.mock.calls[0][1])).toContain("What's your name");
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
     expect(mocks.sendInteractiveButtons).not.toHaveBeenCalled();
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('opens the service menu for a vague enquiry without asking a name first', async () => {
+    process.env.BOT_NICHE = 'pet_boarding';
+
+    await handleMessage({ from: PHONE, text: 'Hi. Kaise ho? I called to enquire' });
+
+    expect(mocks.sendInteractiveList).toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
     process.env.BOT_NICHE = 'clinic';
   });
 
