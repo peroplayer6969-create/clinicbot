@@ -262,22 +262,12 @@ async function notifyStaffBooking(phone: string, booking: PetBooking): Promise<v
   const staff = normalizePhone(staffWhatsapp());
   if (!staff) return;
 
-  const template = optionalEnv('STAFF_BOOKING_TEMPLATE', 'staff_booking_alert');
-  const detail = `${booking.branch} | in ${booking.checkInDate}${
-    booking.checkOutDate ? ` out ${booking.checkOutDate}` : ''
-  } | ${booking.dogNameBreed}`;
+  const text = `📋 NEW BOOKING CONFIRMED\n• Phone: ${phone}\n• Service: ${booking.service}\n• Branch: ${booking.branch}\n• Check-in: ${booking.checkInDate}${
+    booking.checkOutDate ? `\n• Check-out: ${booking.checkOutDate}` : ''
+  }\n• Dog: ${booking.dogNameBreed}\n👉 Check Google Sheets for details.`;
 
-  const sent = await sendTemplate(staff, template, [phone, booking.service, detail]);
-  if (sent) {
-    console.log(`[Staff] booking alert to ${staff} via template: sent`);
-    return;
-  }
-
-  const text = `${phone} booked ${booking.service} at ${booking.branch}, check-in ${booking.checkInDate}${
-    booking.checkOutDate ? `, check-out ${booking.checkOutDate}` : ''
-  }. Check Google Sheets.`;
-  const fallback = await sendText(staff, text.slice(0, 4000));
-  console.log(`[Staff] booking alert to ${staff} via text: ${fallback ? 'sent' : 'failed'}`);
+  const sent = await sendText(staff, text.slice(0, 4000));
+  console.log(`[Staff] booking alert to ${staff} via text: ${sent ? 'sent' : 'failed'}`);
 }
 
 /* ------------------------- interactive booking flow ------------------------ */
@@ -843,20 +833,12 @@ async function notifyStaff(phone: string, decision: AiDecision): Promise<void> {
   const name = lead?.name || decision.booking?.name || '-';
   const reason = truncate(decision.reply, 200);
   console.log(`[Staff] handoff from ${phone}: intent=${decision.intent} reason=${reason}`);
-  const template = optionalEnv('STAFF_HANDOFF_TEMPLATE', 'staff_handoff_alert');
-
-  // Utility template works even outside Meta's 24-hour window.
-  const sent = await sendTemplate(staff, template, [phone, name, reason]);
-  if (sent) {
-    console.log(`[Handoff] ${phone} → staff via template: sent`);
-    return;
-  }
 
   const history = getRecent(phone, 3)
     .map((message) => `${message.role}: ${message.content}`)
     .join('\n');
   const summary = [
-    'New patient handoff',
+    '🚨 NEW HANDOFF / ALERT',
     `Phone: ${phone}`,
     `Name: ${name}`,
     `Intent: ${decision.intent}`,
@@ -866,8 +848,8 @@ async function notifyStaff(phone: string, decision: AiDecision): Promise<void> {
     history || '(none)',
   ].join('\n');
 
-  const fallbackSent = await sendText(staff, summary.slice(0, 4000));
-  console.log(`[Handoff] ${phone} → staff via text: ${fallbackSent ? 'sent' : 'failed'}`);
+  const sent = await sendText(staff, summary.slice(0, 4000));
+  console.log(`[Handoff] ${phone} → staff via text: ${sent ? 'sent' : 'failed'}`);
 }
 
 /** Core per-message pipeline. Never throws to the webhook layer. */

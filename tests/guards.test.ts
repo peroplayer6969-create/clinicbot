@@ -184,31 +184,32 @@ describe('production guards', () => {
 
   it('alerts staff with the customer number after a successful booking', async () => {
     process.env.BOT_NICHE = 'pet_boarding';
-    mocks.getPetDraft.mockReturnValue({
-      petParentName: 'Prakash',
-      dogNameBreed: 'Husky Simba',
+    mocks.getInteractiveSession.mockReturnValue({
+      niche: 'pet_boarding',
+      step: 'confirm',
       service: 'Pet Day Care',
       branch: 'HSR Layout',
-      checkInDate: '2026-12-10',
-      checkOutDate: '',
-      notes: '',
-      confirmed: true,
-    });
-    mocks.generateDecision.mockResolvedValue({
-      reply: 'Confirm?',
-      needsHuman: false,
-      intent: 'booking',
-      booking: null,
-      petBooking: null,
+      date: '2026-12-10',
+      petParentName: 'Prakash',
+      dogNameBreed: 'Husky Simba',
     });
 
-    await handleMessage({ from: PHONE, text: 'confirm' });
+    await handleMessage({
+      from: PHONE,
+      text: 'Confirm Booking',
+      interactive: {
+        id: 'confirm_yes',
+        title: 'Confirm Booking',
+        source: 'button',
+        prefix: 'confirm',
+        value: 'yes',
+      },
+    });
 
     expect(mocks.appendPetBooking).toHaveBeenCalled();
-    expect(mocks.sendTemplate).toHaveBeenCalledWith(
+    expect(mocks.sendText).toHaveBeenCalledWith(
       expect.any(String),
-      'staff_booking_alert',
-      expect.arrayContaining([PHONE, 'Pet Day Care']),
+      expect.stringContaining(PHONE),
     );
     process.env.BOT_NICHE = 'clinic';
   });
