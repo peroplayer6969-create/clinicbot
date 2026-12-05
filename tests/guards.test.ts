@@ -294,7 +294,9 @@ describe('production guards', () => {
 
     await handleMessage({ from: PHONE, text: 'hello' });
 
-    expect(String(mocks.sendText.mock.calls[0][1])).toContain("What's your name");
+    const reply = String(mocks.sendText.mock.calls[0][1]);
+    expect(reply).toContain('Sure.');
+    expect(reply).toContain('Please reply like');
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
     expect(mocks.sendInteractiveButtons).not.toHaveBeenCalled();
     process.env.BOT_NICHE = 'clinic';

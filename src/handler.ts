@@ -211,6 +211,14 @@ function petQuestionFor(missing: string[]): string {
     .join(' ');
 }
 
+/** Warm AI answer first, with the practical example appended exactly once. */
+function petDetailPrompt(decision: AiDecision, fallback: string): string {
+  const aiReply = String(decision.reply ?? '').trim();
+  const example = 'Please reply like: "Prakash, Husky Simba".';
+  if (!aiReply || aiReply === holdingReply()) return `${fallback} ${example}`;
+  return `${aiReply}\n\n${example}`;
+}
+
 /** Map Free-text service mentions to the official menu labels. */
 export function normalizePetService(value: string): string {
   const raw = String(value ?? '').trim();
@@ -618,7 +626,15 @@ async function handleInteractiveText(
       );
       return true;
     }
-    await sendText(phone, 'Please send your name and your dog’s name & breed together, e.g. "Prakash, Husky Simba".');
+    const missingFields: string[] = [];
+    if (!session.petParentName) missingFields.push('petParentName');
+    if (!session.dogNameBreed) missingFields.push('dogNameBreed');
+    const prompt = petDetailPrompt(
+      decision,
+      petQuestionFor(missingFields.length ? missingFields : ['petParentName', 'dogNameBreed']),
+    );
+    console.log(`[Interactive] name/dog re-prompt for ${phone}: ${truncate(prompt, 400)}`);
+    await sendText(phone, prompt.slice(0, 1200));
     return true;
   }
 
@@ -767,7 +783,9 @@ async function processPetFlow(
       `[Pet] prompted ${phone} via ${sentInteractive ? `interactive ${step}` : 'text'}: ${missing.join(', ')}`,
     );
     return {
-      reply: sentInteractive ? `[menu: ${step}]` : petQuestionFor(missing),
+      reply: sentInteractive
+        ? `[menu: ${step}]`
+        : petDetailPrompt(decision, petQuestionFor(missing)),
       status: 'contacted',
       sentInteractive,
     };
