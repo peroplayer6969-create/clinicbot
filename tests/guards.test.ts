@@ -67,6 +67,7 @@ vi.mock('../src/sheets', () => ({
 }));
 
 vi.mock('../src/ai', () => ({
+  aiProvider: () => 'gemini',
   detectEmergency: (value: string) => /\b(pain|bleeding|swelling|fever|accident|emergency)\b/i.test(value),
   detectHumanHandoff: (value: string) => /\b(human|staff|agent|manager|real person|someone else)\b/i.test(value),
   offTopicReply: () => 'I can only help with Second Home Dog Boarding, Daycare, Grooming, Training, and Pet Taxi enquiries. Would you like to check availability or book a slot?',
@@ -293,7 +294,7 @@ describe('production guards', () => {
       },
     });
 
-    await handleMessage({ from: PHONE, text: 'hello' });
+    await handleMessage({ from: PHONE, text: 'Hello, tell me about your pet services' });
 
     const reply = String(mocks.sendText.mock.calls[0][1]);
     expect(reply).toContain('Sure.');
@@ -326,6 +327,17 @@ describe('production guards', () => {
 
     expect(mocks.sendInteractiveList).not.toHaveBeenCalled();
     expect(mocks.sendText).toHaveBeenCalled();
+  });
+
+  it('opens the service menu on a pure greeting from a returning user', async () => {
+    process.env.BOT_NICHE = 'clinic';
+    mocks.getRecent.mockReturnValue([{ role: 'user', content: 'hello' }]);
+
+    await handleMessage({ from: PHONE, text: 'Hi' });
+
+    expect(mocks.sendInteractiveList).toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    process.env.BOT_NICHE = 'clinic';
   });
 
   it('opens the service menu for a vague enquiry without asking a name first', async () => {

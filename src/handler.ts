@@ -1,4 +1,5 @@
 import {
+  aiProvider,
   detectEmergency,
   detectHumanHandoff,
   emptyPetBooking,
@@ -87,6 +88,8 @@ const BOOKING_PATTERN =
   /\b(book|booking|appointment|reserve|slot|availability)\b/i;
 const SERVICE_MENTION_PATTERN =
   /\b(boarding|day ?care|grooming|pet taxi|taxi|cab|training|birthday|cleaning|consultation|implant|aligner|root canal|whitening|filling|extraction|check-?up)\b/i;
+/** Pure greeting only (e.g. "Hi", "hello!") — opens the service menu like a first message. */
+const GREETING_PATTERN = /^\s*(hi+|hello|hey+|namaste|good\s+(morning|afternoon|evening|day))\s*[!.]*\s*$/i;
 
 function sessionTitle(options: Array<{ id: string; title: string }>, id: string): string {
   return options.find((option) => option.id === id)?.title ?? id;
@@ -677,8 +680,8 @@ async function handleInteractiveText(
 
   if (session.niche === 'pet_boarding' && session.step === 'name_dog') {
     const decision = await generateDecision(phone, text, {
-      raw: (raw) => console.log(`[Interactive] Gemini raw: ${truncate(raw, 800)}`),
-      parsed: (parsed) => console.log(`[Interactive] Gemini parsed: ${truncate(JSON.stringify(parsed), 800)}`),
+      raw: (raw) => console.log(`[Interactive] ${aiProvider()} raw: ${truncate(raw, 800)}`),
+      parsed: (parsed) => console.log(`[Interactive] ${aiProvider()} parsed: ${truncate(JSON.stringify(parsed), 800)}`),
     });
     const name = decision.petBooking?.petParentName || (text.includes(',') ? text.split(',')[0].trim() : '');
     const dog = decision.petBooking?.dogNameBreed || (text.includes(',') ? text.split(',').slice(1).join(',').trim() : '');
@@ -765,8 +768,8 @@ async function handleInteractiveText(
 
   // Free-form question: Gemini answers from petBusiness/clinic data, then we re-prompt.
   const decision = await generateDecision(phone, text, {
-    raw: (raw) => console.log(`[Interactive] Gemini raw: ${truncate(raw, 800)}`),
-    parsed: (parsed) => console.log(`[Interactive] Gemini parsed: ${truncate(JSON.stringify(parsed), 800)}`),
+    raw: (raw) => console.log(`[Interactive] ${aiProvider()} raw: ${truncate(raw, 800)}`),
+    parsed: (parsed) => console.log(`[Interactive] ${aiProvider()} parsed: ${truncate(JSON.stringify(parsed), 800)}`),
   });
   await sendText(phone, decision.reply);
   await rePromptStep(phone, session);
@@ -1004,10 +1007,15 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       }
     }
 
-    // If the message is a pure FAQ/greeting (and not booking/enquiry/first message),
-    // let Gemini answer. Otherwise, start/continue booking.
-    if (!isFirstMessage && !BOOKING_PATTERN.test(text) && !SERVICE_MENTION_PATTERN.test(text)) {
-      // Fall through to Gemini for general questions
+    // Pure FAQs from returning users go to the AI; greetings, booking/enquiries
+    // and first messages open the interactive service menu instead.
+    if (
+      !isFirstMessage &&
+      !GREETING_PATTERN.test(text) &&
+      !BOOKING_PATTERN.test(text) &&
+      !SERVICE_MENTION_PATTERN.test(text)
+    ) {
+      // Fall through to the AI provider for general questions
     } else {
       await startInteractiveBooking(
         phone,
@@ -1017,20 +1025,21 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       return;
     }
 
-    console.log('[STEP 4] calling Gemini...');
+    const provider = aiProvider();
+    console.log(`[STEP 4] calling ${provider}...`);
     let decision: AiDecision;
     try {
       decision = await generateDecision(phone, text, {
-        raw: (raw) => console.log(`[STEP 4] Gemini raw response: ${truncate(raw)}`),
+        raw: (raw) => console.log(`[STEP 4] ${provider} raw response: ${truncate(raw)}`),
         parsed: (parsed) =>
-          console.log(`[STEP 4] Gemini parsed result: ${truncate(JSON.stringify(parsed))}`),
+          console.log(`[STEP 4] ${provider} parsed result: ${truncate(JSON.stringify(parsed))}`),
         parseError: (err) =>
           console.error(
-            `[STEP 4] Gemini parse error: ${err instanceof Error ? err.message : String(err)}`,
+            `[STEP 4] ${provider} parse error: ${err instanceof Error ? err.message : String(err)}`,
           ),
       });
     } catch (err) {
-      console.error(`[STEP 4] Gemini call ERROR: ${errorMessage(err)}`);
+      console.error(`[STEP 4] ${provider} call ERROR: ${errorMessage(err)}`);
       decision = {
         reply: holdingReply(),
         needsHuman: true,

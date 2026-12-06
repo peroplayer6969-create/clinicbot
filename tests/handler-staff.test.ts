@@ -53,6 +53,7 @@ vi.mock('../src/sheets', () => ({
 }));
 
 vi.mock('../src/ai', () => ({
+  aiProvider: () => 'gemini',
   detectEmergency: (value: string) => /\b(pain|bleeding|swelling|fever|accident|emergency)\b/i.test(value),
   detectHumanHandoff: (value: string) => /\b(human|staff|agent|manager|real person|someone else)\b/i.test(value),
   offTopicReply: () => 'I can only help with clinic timings, services, and appointment bookings. Would you like to book an appointment?',
