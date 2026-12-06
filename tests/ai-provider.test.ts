@@ -90,7 +90,9 @@ describe('AI provider selection', () => {
     expect(messages[1].content).toBe('What are your timings?');
   });
 
-  it('does not send the reasoning toggle to the openrouter/free router', async () => {
+  it('disables reasoning on the openrouter/free router too', async () => {
+    // Free-router reasoning models can burn the whole token budget thinking
+    // (finish_reason=length, empty content) unless reasoning is disabled.
     vi.stubEnv('AI_PROVIDER', 'openrouter');
     vi.stubEnv('OPENROUTER_MODEL', 'openrouter/free');
     mockFetchJson(DECISION_JSON);
@@ -98,7 +100,36 @@ describe('AI provider selection', () => {
     await generateDecision('919876543210', 'Hello');
 
     expect(calls[0].body.model).toBe('openrouter/free');
-    expect(calls[0].body.reasoning).toBeUndefined();
+    expect(calls[0].body.reasoning).toEqual({ enabled: false });
+  });
+
+  it('retries once when the provider returns empty content', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openrouter');
+    let attempts = 0;
+    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
+      attempts += 1;
+      const first = attempts === 1;
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            model: 'some/free-model',
+            choices: [
+              {
+                finish_reason: first ? 'length' : 'stop',
+                message: { content: first ? null : DECISION_JSON },
+              },
+            ],
+          }),
+      } as unknown as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const decision = await generateDecision('919876543210', 'HI');
+
+    expect(decision.reply).toBe('We are open Mon-Sat, 10am-8pm.');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('routes through DeepSeek direct with thinking disabled', async () => {

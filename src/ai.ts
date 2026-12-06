@@ -333,9 +333,10 @@ function chatCompletionConfig(provider: Exclude<AiProvider, 'gemini'>): ChatComp
         ),
         'X-Title': optionalEnv('OPENROUTER_X_TITLE', 'ClinicBot'),
       },
-      // DeepSeek models on OpenRouter accept the unified `reasoning` toggle;
-      // the free router may pick arbitrary models, so don't send it there.
-      extra: model.toLowerCase().includes('deepseek') ? { reasoning: { enabled: false } } : {},
+      // Unified `reasoning` toggle for every OpenRouter model, including the
+      // free router: reasoning models there can burn the whole token budget
+      // thinking (finish_reason=length, empty content) without it.
+      extra: { reasoning: { enabled: false } },
     };
   }
   return {
@@ -364,48 +365,80 @@ export async function callChatCompletion(
     4096,
     Math.max(50, Number.parseInt(optionalEnv('AI_MAX_OUTPUT_TOKENS', '512'), 10) || 512),
   );
-  const response = await fetch(config.url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${config.apiKey}`,
-      'Content-Type': 'application/json',
-      ...config.headers,
-    },
-    body: JSON.stringify({
-      model: config.model,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: String(message ?? '').slice(0, 500) },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.2,
-      max_tokens: maxTokens,
-      ...config.extra,
-    }),
-    signal: AbortSignal.timeout(30000),
+  const payload = JSON.stringify({
+    model: config.model,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: String(message ?? '').slice(0, 500) },
+    ],
+    response_format: { type: 'json_object' },
+    temperature: 0.2,
+    max_tokens: maxTokens,
+    ...config.extra,
   });
 
-  const bodyText = await response.text();
-  if (!response.ok) {
-    throw new Error(`${provider} request failed: HTTP ${response.status} ${bodyText.slice(0, 300)}`);
+  // The free router intermittently returns empty content (a reasoning model
+  // spends the token budget thinking: finish_reason=length). One retry
+  // usually lands on a healthy provider/model, so retry transient failures.
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(config.url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.apiKey}`,
+          'Content-Type': 'application/json',
+          ...config.headers,
+        },
+        body: payload,
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      if (attempt === 1) continue;
+      throw lastError;
+    }
+    const bodyText = await response.text().catch(() => '');
+    if (!response.ok) {
+      lastError = new Error(
+        `${provider} request failed: HTTP ${response.status} ${bodyText.slice(0, 300)}`,
+      );
+      if (attempt === 1 && (response.status === 429 || response.status >= 500)) continue;
+      throw lastError;
+    }
+    let parsedObj: {
+      model?: string;
+      error?: unknown;
+      choices?: Array<{ finish_reason?: string; message?: { content?: unknown } }>;
+    };
+    try {
+      parsedObj = JSON.parse(bodyText) as typeof parsedObj;
+    } catch {
+      lastError = new Error(`${provider} returned non-JSON response`);
+      if (attempt === 1) continue;
+      throw lastError;
+    }
+    const choice = parsedObj?.choices?.[0];
+    const content = choice?.message?.content;
+    const text =
+      typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content
+              .map((part) =>
+                part && typeof part === 'object' && 'text' in part
+                  ? String((part as { text?: unknown }).text ?? '')
+                  : '',
+              )
+              .join('')
+          : '';
+    if (text.trim()) return text;
+    const detail = `model=${parsedObj?.model ?? config.model} finish_reason=${choice?.finish_reason ?? '(none)'} error=${JSON.stringify(parsedObj?.error ?? null)}`;
+    console.warn(`[AI] ${provider} empty content (attempt ${attempt}/2): ${detail}`);
+    lastError = new Error(`${provider} response had no message content (${detail})`);
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(bodyText);
-  } catch {
-    throw new Error(`${provider} returned non-JSON response`);
-  }
-  const content = (parsed as { choices?: Array<{ message?: { content?: unknown } }> })
-    ?.choices?.[0]?.message?.content;
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((part) =>
-        part && typeof part === 'object' && 'text' in part ? String((part as { text?: unknown }).text ?? '') : '',
-      )
-      .join('');
-  }
-  throw new Error(`${provider} response had no message content`);
+  throw lastError ?? new Error(`${provider} response had no message content`);
 }
 
 export async function generateDecision(
