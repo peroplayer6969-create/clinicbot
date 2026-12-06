@@ -330,6 +330,7 @@ describe('production guards', () => {
 
   it('opens the service menu for a vague enquiry without asking a name first', async () => {
     process.env.BOT_NICHE = 'pet_boarding';
+    mocks.getRecent.mockReturnValue([]);
 
     await handleMessage({ from: PHONE, text: 'Hi. Kaise ho? I called to enquire' });
 

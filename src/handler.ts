@@ -84,7 +84,7 @@ const TIME_OPTIONS = [
   { id: 'time_evening', title: 'Evening (4pm-8pm)' },
 ];
 const BOOKING_PATTERN =
-  /\b(book|booking|appointment|reserve|slot|availability|enquir|enquiry|regarding|called|looking for|need|want)\b/i;
+  /\b(book|booking|appointment|reserve|slot|availability)\b/i;
 const SERVICE_MENTION_PATTERN =
   /\b(boarding|day ?care|grooming|pet taxi|taxi|cab|training|birthday|cleaning|consultation|implant|aligner|root canal|whitening|filling|extraction|check-?up)\b/i;
 
