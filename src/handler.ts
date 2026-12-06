@@ -304,9 +304,21 @@ async function sendDateList(phone: string, label = 'Pick Check-in Date'): Promis
   console.log(`[Interactive] date list sent to ${phone} with ${rows.length} dates from Slots tab`);
 }
 
-async function sendTimeButtons(phone: string): Promise<void> {
-  await sendInteractiveButtons(phone, 'Preferred time?', TIME_OPTIONS);
-  console.log(`[Interactive] time buttons sent to ${phone}`);
+async function sendTimeList(phone: string, date: string): Promise<void> {
+  const freeSlots = await getFreeSlotsForDate(date, 10);
+  const rows = freeSlots.map((slot) => {
+    // slot.time is e.g. "10:00" -> format nicely like "10:00 AM"
+    const [h, m] = slot.time.split(':').map(Number);
+    const period = h >= 12 ? 'pm' : 'am';
+    const hour12 = h % 12 === 0 ? 12 : h % 12;
+    const timeLabel = `${hour12}:${String(m).padStart(2, '0')} ${period}`;
+    return { id: `time_${slot.time}`, title: timeLabel };
+  });
+  if (rows.length === 0) {
+    rows.push({ id: 'time_none', title: 'No slots free on this date' });
+  }
+  await sendInteractiveList(phone, `Available times for ${date}`, 'Pick Time', [{ title: 'Free Slots', rows }]);
+  console.log(`[Interactive] time list sent to ${phone} with ${freeSlots.length} free slots for ${date}`);
 }
 
 async function sendSummaryConfirm(phone: string, summary: string): Promise<void> {
@@ -346,11 +358,11 @@ async function rePromptStep(phone: string, session: InteractiveSession): Promise
       await sendText(phone, 'Please send your name and your dog’s name & breed, e.g. "Prakash, Husky Simba".');
       return;
     }
-    if (session.step === 'time') return sendTimeButtons(phone);
+    if (session.step === 'time') return sendTimeList(phone, session.date ?? '');
   } else {
     if (session.step === 'service') return sendClinicServiceMenu(phone);
     if (session.step === 'date') return sendDateList(phone, 'Pick Date');
-    if (session.step === 'time') return sendTimeButtons(phone);
+    if (session.step === 'time') return sendTimeList(phone, session.date ?? '');
   }
   await sendSummaryConfirm(phone, 'Please confirm or choose Edit Details.');
 }
@@ -459,24 +471,16 @@ async function handleClinicConfirm(phone: string, session: InteractiveSession): 
     await sendText(phone, 'What is your name for the appointment?');
     return;
   }
-  const slots = await getFreeSlotsForDate(session.date ?? '', 20);
-  const period = String(session.time ?? '').toLowerCase();
-  const slot = slots.find((candidate) => {
-    const hour = Number(candidate.time.split(':')[0]);
-    if (period.includes('morning')) return hour < 12;
-    if (period.includes('afternoon')) return hour >= 12 && hour < 17;
-    if (period.includes('evening')) return hour >= 17;
-    return true;
-  });
-  if (!slot) {
-    await sendText(phone, 'No free slots in that period. Please pick another time.');
-    await sendTimeButtons(phone);
+  const targetDate = session.date ?? '';
+  const targetTime = session.time ?? '';
+  if (!targetDate || !targetTime) {
+    await sendText(phone, 'Please select a valid date and time.');
     return;
   }
-  const booked = await bookSlot(slot.date, slot.time, phone, session.petParentName);
+  const booked = await bookSlot(targetDate, targetTime, phone, session.petParentName);
   if (!booked) {
     await sendText(phone, 'That slot was just taken. Please pick another time.');
-    await sendTimeButtons(phone);
+    await sendTimeList(phone, targetDate);
     return;
   }
   clearInteractiveSession(phone);
@@ -485,14 +489,14 @@ async function handleClinicConfirm(phone: string, session: InteractiveSession): 
   const staffRaw = staffWhatsapp() || info.staff_whatsapp || '';
   const staff = normalizePhone(staffRaw);
   if (staff) {
-    const alertText = `📋 CLINIC APPOINTMENT CONFIRMED\n• Phone: ${phone}\n• Name: ${session.petParentName}\n• Service: ${session.service ?? 'Appointment'}\n• Date: ${slot.date}\n• Time: ${slot.time}\n👉 Check Google Sheets Slots tab for details.`;
+    const alertText = `📋 CLINIC APPOINTMENT CONFIRMED\n• Phone: ${phone}\n• Name: ${session.petParentName}\n• Service: ${session.service ?? 'Appointment'}\n• Date: ${targetDate}\n• Time: ${targetTime}\n👉 Check Google Sheets Slots tab for details.`;
     const sent = await sendText(staff, alertText);
     console.log(`[Staff] clinic booking alert to ${staff}: ${sent ? 'sent' : 'failed'}`);
   }
-  const parts = [`Your appointment is confirmed for ${slot.date} at ${slot.time}.`];
+  const parts = [`Your appointment is confirmed for ${targetDate} at ${targetTime}.`];
   if (info.clinic_name) parts.push(info.clinic_name);
   if (info.address) parts.push(info.address);
-  console.log(`[Interactive] clinic booking confirmed for ${phone} ${slot.date} ${slot.time}`);
+  console.log(`[Interactive] clinic booking confirmed for ${phone} ${targetDate} ${targetTime}`);
   await sendText(phone, parts.join('\n'));
 }
 
@@ -588,11 +592,11 @@ async function handleInteractiveSelection(
       session.date = selection.value;
       session.step = 'time';
       saveInteractiveSession(phone, session);
-      await sendTimeButtons(phone);
+      await sendTimeList(phone, session.date);
       return true;
     }
-    if (session.step === 'time' && selection.prefix === 'time') {
-      session.time = sessionTitle(TIME_OPTIONS, selection.id);
+    if (session.step === 'time' && (selection.prefix === 'time' || selection.id.startsWith('time_'))) {
+      session.time = selection.value || selection.id.replace('time_', '');
       session.step = 'name_dog';
       saveInteractiveSession(phone, session);
       await sendText(phone, 'What is your full name for the appointment?');
