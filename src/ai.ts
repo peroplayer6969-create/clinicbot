@@ -203,7 +203,7 @@ export function buildSystemPrompt(
   return buildClinicSystemPrompt(clinicInfo, freeSlots, recent);
 }
 
-/** Safely convert Gemini output into a decision; never throws. */
+/** Safely convert model output into a decision; never throws. */
 export function parseAiResponse(raw: string): AiDecision {
   const fallback: AiDecision = {
     reply: holdingReply(),
@@ -282,6 +282,132 @@ export function __resetGeminiForTests(): void {
   client = null;
 }
 
+export type AiProvider = 'gemini' | 'openrouter' | 'deepseek';
+
+/**
+ * AI provider selection via `AI_PROVIDER` (default `gemini`, unchanged behaviour).
+ * - `openrouter`: OpenAI-compatible API at openrouter.ai (use OPENROUTER_API_KEY +
+ *   OPENROUTER_MODEL, e.g. `deepseek/deepseek-v4.1-flash-1017` or the truly-free
+ *   `openrouter/free` router).
+ * - `deepseek`: DeepSeek's own API at api.deepseek.com (DEEPSEEK_API_KEY +
+ *   DEEPSEEK_MODEL, default `deepseek-flash`).
+ */
+export function aiProvider(): AiProvider {
+  const value = optionalEnv('AI_PROVIDER', 'gemini').toLowerCase();
+  return value === 'openrouter' || value === 'deepseek' ? value : 'gemini';
+}
+
+async function geminiText(system: string, message: string): Promise<string> {
+  const response = await getClient().models.generateContent({
+    model: optionalEnv('GEMINI_MODEL', 'gemini-2.5-flash'),
+    contents: String(message ?? '').slice(0, 500),
+    config: {
+      systemInstruction: system,
+      responseMimeType: 'application/json',
+      temperature: 0.2,
+      maxOutputTokens: 200,
+    },
+  });
+  return response?.text ?? '';
+}
+
+interface ChatCompletionConfig {
+  url: string;
+  apiKey: string;
+  model: string;
+  headers: Record<string, string>;
+  extra: Record<string, unknown>;
+}
+
+function chatCompletionConfig(provider: Exclude<AiProvider, 'gemini'>): ChatCompletionConfig {
+  if (provider === 'openrouter') {
+    const model = optionalEnv('OPENROUTER_MODEL', 'openrouter/free');
+    return {
+      url: 'https://openrouter.ai/api/v1/chat/completions',
+      apiKey: requireEnv('OPENROUTER_API_KEY'),
+      model,
+      headers: {
+        'HTTP-Referer': optionalEnv(
+          'OPENROUTER_HTTP_REFERER',
+          'https://clinicbot-1-oeti.onrender.com',
+        ),
+        'X-Title': optionalEnv('OPENROUTER_X_TITLE', 'ClinicBot'),
+      },
+      // DeepSeek models on OpenRouter accept the unified `reasoning` toggle;
+      // the free router may pick arbitrary models, so don't send it there.
+      extra: model.toLowerCase().includes('deepseek') ? { reasoning: { enabled: false } } : {},
+    };
+  }
+  return {
+    url: `${optionalEnv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com').replace(/\/$/, '')}/chat/completions`,
+    apiKey: requireEnv('DEEPSEEK_API_KEY'),
+    model: optionalEnv('DEEPSEEK_MODEL', 'deepseek-flash'),
+    headers: {},
+    // DeepSeek thinking mode is on by default and ignores `temperature`;
+    // disable it so replies stay fast and purely JSON.
+    extra: { thinking: { type: 'disabled' } },
+  };
+}
+
+/**
+ * OpenAI-compatible chat completion (OpenRouter / DeepSeek direct).
+ * Returns the message content string; throws on HTTP/parse errors so the
+ * caller's existing fallback (holding reply) applies.
+ */
+export async function callChatCompletion(
+  provider: Exclude<AiProvider, 'gemini'>,
+  system: string,
+  message: string,
+): Promise<string> {
+  const config = chatCompletionConfig(provider);
+  const maxTokens = Math.min(
+    4096,
+    Math.max(50, Number.parseInt(optionalEnv('AI_MAX_OUTPUT_TOKENS', '512'), 10) || 512),
+  );
+  const response = await fetch(config.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.apiKey}`,
+      'Content-Type': 'application/json',
+      ...config.headers,
+    },
+    body: JSON.stringify({
+      model: config.model,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: String(message ?? '').slice(0, 500) },
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0.2,
+      max_tokens: maxTokens,
+      ...config.extra,
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+
+  const bodyText = await response.text();
+  if (!response.ok) {
+    throw new Error(`${provider} request failed: HTTP ${response.status} ${bodyText.slice(0, 300)}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    throw new Error(`${provider} returned non-JSON response`);
+  }
+  const content = (parsed as { choices?: Array<{ message?: { content?: unknown } }> })
+    ?.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) =>
+        part && typeof part === 'object' && 'text' in part ? String((part as { text?: unknown }).text ?? '') : '',
+      )
+      .join('');
+  }
+  throw new Error(`${provider} response had no message content`);
+}
+
 export async function generateDecision(
   phone: string,
   message: string,
@@ -317,19 +443,12 @@ export async function generateDecision(
   const recent = getRecent(phone, 10);
   const system = buildSystemPrompt(info, freeSlots, recent, petInfo);
 
+  const provider = aiProvider();
   try {
-    const response = await getClient().models.generateContent({
-      model: optionalEnv('GEMINI_MODEL', 'gemini-2.5-flash'),
-      contents: String(message ?? '').slice(0, 500),
-      config: {
-        systemInstruction: system,
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-        maxOutputTokens: 200,
-      },
-    });
-
-    const raw = response?.text ?? '';
+    const raw =
+      provider === 'gemini'
+        ? await geminiText(system, message)
+        : await callChatCompletion(provider, system, message);
     trace?.raw?.(raw);
 
     let decision: AiDecision;
@@ -340,7 +459,7 @@ export async function generateDecision(
         decision.needsHuman &&
         decision.intent === 'other'
       ) {
-        trace?.parseError?.('Gemini output was empty or invalid JSON; holding reply used');
+        trace?.parseError?.(`${provider} output was empty or invalid JSON; holding reply used`);
       }
     } catch (err) {
       trace?.parseError?.(err);
@@ -349,7 +468,7 @@ export async function generateDecision(
     trace?.parsed?.(decision);
     return decision;
   } catch (err) {
-    console.error(`[AI] Gemini call failed: ${errorMessage(err)}`);
+    console.error(`[AI] ${provider} call failed: ${errorMessage(err)}`);
     trace?.parseError?.(err);
     const fallback = parseAiResponse('');
     trace?.parsed?.(fallback);

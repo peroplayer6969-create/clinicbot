@@ -42,6 +42,9 @@ To return to the dental bot, set `BOT_NICHE=clinic`. The original clinic prompt,
    | `WA_PHONE_NUMBER_ID` | WhatsApp phone number ID from the Meta app. |
    | `GEMINI_API_KEY` | Google AI Studio API key for Gemini. |
    | `GEMINI_MODEL` | Defaults to `gemini-2.5-flash`. |
+   | `AI_PROVIDER` | `gemini` (default), `openrouter`, or `deepseek`. |
+   | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | For `AI_PROVIDER=openrouter`. Model defaults to the free router `openrouter/free` (50 free requests/day); e.g. `deepseek/deepseek-v4.1-flash-1017` for the cheapest paid DeepSeek. |
+   | `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL` | For `AI_PROVIDER=deepseek` (DeepSeek direct API, default model `deepseek-flash`). |
    | `SHEET_ID` | The ID in the Google Sheet URL. |
    | `GOOGLE_SERVICE_ACCOUNT_JSON` | Path to the service account JSON file (default `./service-account.json`). |
    | `STAFF_WHATSAPP` | Staff number in international digits, e.g. `919900000001`. |
