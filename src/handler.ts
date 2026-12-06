@@ -481,12 +481,14 @@ async function handleClinicConfirm(phone: string, session: InteractiveSession): 
   }
   clearInteractiveSession(phone);
   await upsertLead(phone, { name: session.petParentName, lastMessage: 'booked', status: 'booked' });
-  const staff = normalizePhone(staffWhatsapp());
+  const info = await getClinicInfo().catch((): ClinicInfo => ({}));
+  const staffRaw = staffWhatsapp() || info.staff_whatsapp || '';
+  const staff = normalizePhone(staffRaw);
   if (staff) {
     const alertText = `📋 CLINIC APPOINTMENT CONFIRMED\n• Phone: ${phone}\n• Name: ${session.petParentName}\n• Service: ${session.service ?? 'Appointment'}\n• Date: ${slot.date}\n• Time: ${slot.time}\n👉 Check Google Sheets Slots tab for details.`;
-    await sendText(staff, alertText);
+    const sent = await sendText(staff, alertText);
+    console.log(`[Staff] clinic booking alert to ${staff}: ${sent ? 'sent' : 'failed'}`);
   }
-  const info = await getClinicInfo().catch((): ClinicInfo => ({}));
   const parts = [`Your appointment is confirmed for ${slot.date} at ${slot.time}.`];
   if (info.clinic_name) parts.push(info.clinic_name);
   if (info.address) parts.push(info.address);
