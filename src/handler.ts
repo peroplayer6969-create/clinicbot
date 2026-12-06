@@ -287,7 +287,11 @@ async function sendBranchButtons(phone: string): Promise<void> {
   console.log(`[Interactive] branch buttons sent to ${phone}`);
 }
 
-async function sendDateList(phone: string, label = 'Pick Check-in Date'): Promise<void> {
+async function sendDateList(
+  phone: string,
+  label = 'Pick Check-in Date',
+  bodyText = 'Choose an available date',
+): Promise<void> {
   const freeSlots = await getFreeSlots(50);
   const uniqueDates = [...new Set(freeSlots.map((slot) => slot.date))];
   const rows = uniqueDates.slice(0, 10).map((dateStr) => {
@@ -300,8 +304,48 @@ async function sendDateList(phone: string, label = 'Pick Check-in Date'): Promis
   if (rows.length === 0) {
     rows.push({ id: 'date_none', title: 'No dates available' });
   }
-  await sendInteractiveList(phone, 'Choose an available date', label, [{ title: 'Available Dates', rows }]);
+  await sendInteractiveList(phone, bodyText, label, [{ title: 'Available Dates', rows }]);
   console.log(`[Interactive] date list sent to ${phone} with ${rows.length} dates from Slots tab`);
+}
+
+/** Format a fee value from the Clinic sheet as INR, e.g. 35000 -> ₹35,000. */
+export function formatINR(value: string): string {
+  const raw = String(value ?? '').trim().replace(/^(₹|Rs\.?|INR)\s*/i, '');
+  if (!raw) return '';
+  const numeric = raw.replace(/,/g, '');
+  if (/^\d+(\.\d+)?$/.test(numeric)) {
+    return `₹${Number(numeric).toLocaleString('en-IN')}`;
+  }
+  return `₹${raw}`;
+}
+
+/**
+ * Fee line for a clinic service, matched against `fees_<service>` keys in the
+ * Clinic sheet (e.g. service "general consultation" -> fees_consultation).
+ * Returns '' when the sheet has no fee for that service — never invents a price.
+ */
+export function clinicFeeLine(info: ClinicInfo, service: string): string {
+  const svc = String(service ?? '').trim();
+  if (!svc) return '';
+  const lower = svc.toLowerCase();
+  for (const [key, value] of Object.entries(info ?? {})) {
+    const k = key.trim().toLowerCase();
+    if (!k.startsWith('fees_') || !String(value ?? '').trim()) continue;
+    const suffix = k.slice('fees_'.length).replace(/_/g, ' ');
+    if (lower.includes(suffix) || suffix.includes(lower)) {
+      const label = svc.charAt(0).toUpperCase() + svc.slice(1);
+      return `${label} fee is ${formatINR(String(value))}`;
+    }
+  }
+  return '';
+}
+
+/** Clinic date picker, prefixed with the chosen service's fee when known. */
+async function sendClinicDateList(phone: string, service?: string): Promise<void> {
+  const info = service ? await getClinicInfo().catch((): ClinicInfo => ({})) : ({} as ClinicInfo);
+  const feeLine = service ? clinicFeeLine(info, service) : '';
+  const bodyText = feeLine ? `${feeLine}.\nChoose an available date` : 'Choose an available date';
+  await sendDateList(phone, 'Pick Date', bodyText);
 }
 
 async function sendTimeList(phone: string, date: string): Promise<void> {
@@ -361,7 +405,7 @@ async function rePromptStep(phone: string, session: InteractiveSession): Promise
     if (session.step === 'time') return sendTimeList(phone, session.date ?? '');
   } else {
     if (session.step === 'service') return sendClinicServiceMenu(phone);
-    if (session.step === 'date') return sendDateList(phone, 'Pick Date');
+    if (session.step === 'date') return sendClinicDateList(phone, session.service);
     if (session.step === 'time') return sendTimeList(phone, session.date ?? '');
   }
   await sendSummaryConfirm(phone, 'Please confirm or choose Edit Details.');
@@ -418,7 +462,7 @@ async function startInteractiveBooking(
   } else {
     if (service) {
       if (welcome) await sendText(phone, 'Welcome! Let us pick a date for your appointment.');
-      await sendDateList(phone, 'Pick Date');
+      await sendClinicDateList(phone, service);
     } else {
       await sendClinicServiceMenu(phone, welcome ? welcomeClinic : undefined);
     }
@@ -585,7 +629,7 @@ async function handleInteractiveSelection(
       session.service = selection.title || selection.value;
       session.step = 'date';
       saveInteractiveSession(phone, session);
-      await sendDateList(phone, 'Pick Date');
+      await sendClinicDateList(phone, session.service);
       return true;
     }
     if (session.step === 'date' && selection.prefix === 'date') {

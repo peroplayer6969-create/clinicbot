@@ -368,6 +368,43 @@ describe('production guards', () => {
     process.env.BOT_NICHE = 'clinic';
   });
 
+  it('shows the service fee in INR with the date picker', async () => {
+    process.env.BOT_NICHE = 'clinic';
+    mocks.getClinicInfo.mockResolvedValue({
+      phone: '912222222222',
+      services: 'Cleaning, implants, general consultation',
+      fees_consultation: '300',
+      fees_implant: '35000',
+    });
+    mocks.getInteractiveSession.mockReturnValue({ niche: 'clinic', step: 'service' });
+
+    await handleMessage({
+      from: PHONE,
+      text: 'general consultation',
+      interactive: {
+        id: 'svc_general_consultation',
+        title: 'general consultation',
+        source: 'list',
+        prefix: 'svc',
+        value: 'general_consultation',
+      },
+    });
+
+    expect(mocks.sendInteractiveList).toHaveBeenCalledWith(
+      PHONE,
+      expect.stringContaining('General consultation fee is ₹300'),
+      'Pick Date',
+      expect.anything(),
+    );
+    expect(handler.formatINR('35000')).toBe('₹35,000');
+    expect(handler.formatINR('₹800')).toBe('₹800');
+    expect(
+      handler.clinicFeeLine({ fees_implant: '35000' }, 'implants'),
+    ).toBe('Implants fee is ₹35,000');
+    expect(handler.clinicFeeLine({ fees_implant: '35000' }, 'whitening')).toBe('');
+    process.env.BOT_NICHE = 'clinic';
+  });
+
   it('ignores stale confirm buttons after a booking is already confirmed', async () => {
     process.env.BOT_NICHE = 'pet_boarding';
 

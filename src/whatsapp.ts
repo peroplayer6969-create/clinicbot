@@ -67,7 +67,29 @@ async function postMessages(body: unknown, trace?: (info: SendTrace) => void): P
       );
       return false;
     }
-    console.log(`[WhatsApp] send ok: HTTP ${status}`);
+    // Meta can embed an error object in a 200 body; surface the message id so
+    // "sent" in the logs is provable (and checkable in the Meta dashboard).
+    let messageId = '';
+    try {
+      const parsed = JSON.parse(responseBody) as {
+        error?: unknown;
+        messages?: Array<{ id?: string }>;
+      };
+      if (parsed?.error) {
+        console.error(
+          `[WhatsApp] send failed (embedded error): ${truncate(responseBody)}`,
+        );
+        return false;
+      }
+      messageId = parsed?.messages?.[0]?.id ?? '';
+    } catch {
+      // Non-JSON success body — still treat HTTP 2xx as sent.
+    }
+    const recipient =
+      body && typeof body === 'object' && 'to' in body ? String((body as { to?: unknown }).to ?? '') : '';
+    console.log(
+      `[WhatsApp] send ok: HTTP ${status}${recipient ? ` to=${recipient}` : ''}${messageId ? ` id=${messageId}` : ''}`,
+    );
     return true;
   } catch (err) {
     trace?.({ url, status, body: responseBody });
