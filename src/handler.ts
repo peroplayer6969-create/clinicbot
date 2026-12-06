@@ -470,6 +470,11 @@ async function handleClinicConfirm(phone: string, session: InteractiveSession): 
   }
   clearInteractiveSession(phone);
   await upsertLead(phone, { name: session.petParentName, lastMessage: 'booked', status: 'booked' });
+  const staff = normalizePhone(staffWhatsapp());
+  if (staff) {
+    const alertText = `📋 CLINIC APPOINTMENT CONFIRMED\n• Phone: ${phone}\n• Name: ${session.petParentName}\n• Service: ${session.service ?? 'Appointment'}\n• Date: ${slot.date}\n• Time: ${slot.time}\n👉 Check Google Sheets Slots tab for details.`;
+    await sendText(staff, alertText);
+  }
   const info = await getClinicInfo().catch((): ClinicInfo => ({}));
   const parts = [`Your appointment is confirmed for ${slot.date} at ${slot.time}.`];
   if (info.clinic_name) parts.push(info.clinic_name);
@@ -925,8 +930,17 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
     if (message.interactive) {
       if (await handleInteractiveSelection(phone, message.interactive, interactiveSession)) return;
     }
-    if (interactiveSession) {
-      if (await handleInteractiveText(phone, interactiveSession, text)) return;
+    if (interactiveSession && !message.interactive) {
+      // If there is an existing session, but the user sent free text instead of clicking a button/list,
+      // check if it's a completely new message or if they are replying to the prompt.
+      // If they are answering text (like name), let handleInteractiveText handle it.
+      // Otherwise, if they just typed something else, clear the stale session and start fresh.
+      if (interactiveSession.step !== 'name_dog' && interactiveSession.step !== 'confirm') {
+        console.log(`[Interactive] clearing stale session for ${phone} on free text message`);
+        clearInteractiveSession(phone);
+      } else {
+        if (await handleInteractiveText(phone, interactiveSession, text)) return;
+      }
     }
 
     // If the message is a pure FAQ/greeting (and not booking/enquiry/first message),
