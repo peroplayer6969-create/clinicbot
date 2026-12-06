@@ -580,9 +580,14 @@ async function handleInteractiveSelection(
     }
     if (session.step === 'time' && selection.prefix === 'time') {
       session.time = sessionTitle(TIME_OPTIONS, selection.id);
-      session.step = 'name_dog';
+      session.step = 'confirm';
       saveInteractiveSession(phone, session);
-      await sendText(phone, 'What is your full name for the appointment?');
+      await sendSummaryConfirm(
+        phone,
+        `Please confirm: ${session.service ?? 'Appointment'} on ${session.date ?? ''}, ${session.time ?? ''}${
+          session.petParentName ? ` for ${session.petParentName}` : ''
+        }.`,
+      );
       return true;
     }
   }
