@@ -288,9 +288,20 @@ async function sendBranchButtons(phone: string): Promise<void> {
 }
 
 async function sendDateList(phone: string, label = 'Pick Check-in Date'): Promise<void> {
-  const rows = nextClinicDates(7).map((date) => ({ id: `date_${date.value}`, title: date.label }));
-  await sendInteractiveList(phone, 'Choose a date', label, [{ title: 'Next 7 days', rows }]);
-  console.log(`[Interactive] date list sent to ${phone}`);
+  const freeSlots = await getFreeSlots(50);
+  const uniqueDates = [...new Set(freeSlots.map((slot) => slot.date))];
+  const rows = uniqueDates.slice(0, 10).map((dateStr) => {
+    const d = new Date(dateStr + 'T00:00:00');
+    const title = isNaN(d.getTime())
+      ? dateStr
+      : d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
+    return { id: `date_${dateStr}`, title };
+  });
+  if (rows.length === 0) {
+    rows.push({ id: 'date_none', title: 'No dates available' });
+  }
+  await sendInteractiveList(phone, 'Choose an available date', label, [{ title: 'Available Dates', rows }]);
+  console.log(`[Interactive] date list sent to ${phone} with ${rows.length} dates from Slots tab`);
 }
 
 async function sendTimeButtons(phone: string): Promise<void> {
