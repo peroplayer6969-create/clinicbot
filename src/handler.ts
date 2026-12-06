@@ -575,14 +575,9 @@ async function handleInteractiveSelection(
     }
     if (session.step === 'time' && selection.prefix === 'time') {
       session.time = sessionTitle(TIME_OPTIONS, selection.id);
-      session.step = 'confirm';
+      session.step = 'name_dog';
       saveInteractiveSession(phone, session);
-      await sendSummaryConfirm(
-        phone,
-        `Please confirm: ${session.service ?? 'Appointment'} on ${session.date ?? ''}, ${session.time ?? ''}${
-          session.petParentName ? ` for ${session.petParentName}` : ''
-        }.`,
-      );
+      await sendText(phone, 'What is your full name for the appointment?');
       return true;
     }
   }
@@ -598,6 +593,22 @@ async function handleInteractiveText(
   session: InteractiveSession,
   text: string,
 ): Promise<boolean> {
+  if (session.niche === 'clinic' && session.step === 'name_dog') {
+    const name = text.trim();
+    if (name) {
+      session.petParentName = name;
+      session.step = 'confirm';
+      saveInteractiveSession(phone, session);
+      await sendSummaryConfirm(
+        phone,
+        `Please confirm: ${session.service ?? 'Appointment'} on ${session.date ?? ''}, ${session.time ?? ''} for ${session.petParentName}.`,
+      );
+      return true;
+    }
+    await sendText(phone, 'Please provide your full name for the appointment.');
+    return true;
+  }
+
   if (session.niche === 'pet_boarding' && session.step === 'name_dog') {
     const decision = await generateDecision(phone, text, {
       raw: (raw) => console.log(`[Interactive] Gemini raw: ${truncate(raw, 800)}`),

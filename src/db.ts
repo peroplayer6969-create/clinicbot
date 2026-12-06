@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { errorMessage, optionalEnv } from './config';
+import { botNiche, errorMessage, optionalEnv } from './config';
 import { getRemoteStates, upsertRemoteState } from './sheets';
 
 export type MessageRole = 'user' | 'assistant';
@@ -128,6 +128,15 @@ export async function hydrateRemoteState(): Promise<void> {
   };
 
   const apply = db.transaction(() => {
+    // The Sheet is the single source of truth. Wipe the local cache first so a
+    // phone that was deleted from ChatState cannot linger in SQLite and make the
+    // bot act like it "spoke earlier".
+    db.prepare('DELETE FROM messages').run();
+    db.prepare('DELETE FROM state').run();
+    db.prepare('DELETE FROM interactive_state').run();
+    db.prepare('DELETE FROM pet_drafts').run();
+    db.prepare('DELETE FROM offers').run();
+
     for (const row of rows) {
       db.prepare('DELETE FROM messages WHERE phone = ?').run(row.phone);
       db.prepare('DELETE FROM state WHERE phone = ?').run(row.phone);
@@ -166,14 +175,21 @@ export async function hydrateRemoteState(): Promise<void> {
         new Date().toISOString(),
       );
 
-      const interactive = parse(row.interactiveJson, null);
-      if (interactive && typeof interactive === 'object') {
+      const interactive = parse(row.interactiveJson, null) as { niche?: string } | null;
+      // Never carry a booking session across a BOT_NICHE switch: a half-finished
+      // pet session must not drive the clinic flow (or vice versa).
+      const interactiveMatchesNiche =
+        interactive && typeof interactive === 'object' && !Array.isArray(interactive)
+          ? !interactive.niche || interactive.niche === botNiche()
+          : false;
+      if (interactive && typeof interactive === 'object' && interactiveMatchesNiche) {
         db.prepare(
           'INSERT INTO interactive_state (phone, data, updated_at) VALUES (?, ?, ?)',
         ).run(row.phone, JSON.stringify(interactive), new Date().toISOString());
       }
       const draft = parse(row.draftJson, null);
-      if (draft && typeof draft === 'object') {
+      // Pet drafts only exist in pet-boarding mode; ignore them in clinic mode.
+      if (draft && typeof draft === 'object' && botNiche() === 'pet_boarding') {
         db.prepare('INSERT INTO pet_drafts (phone, data, updated_at) VALUES (?, ?, ?)').run(
           row.phone,
           JSON.stringify(draft),
@@ -445,6 +461,8 @@ export function getOfferedSlots(phone: string): SlotSuggestion[] {
 
 /** Read the partially collected pet-booking details for a phone number. */
 export function getPetDraft(phone: string): PetDraft | null {
+  // Pet drafts are meaningless in clinic mode; never let one hijack a clinic chat.
+  if (botNiche() !== 'pet_boarding') return null;
   try {
     const row = getDb()
       .prepare('SELECT data FROM pet_drafts WHERE phone = ?')
@@ -490,7 +508,10 @@ export function getInteractiveSession(phone: string): InteractiveSession | null 
     if (!row?.data) return null;
     const parsed: unknown = JSON.parse(row.data);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return parsed as InteractiveSession;
+    const session = parsed as InteractiveSession;
+    // A session from the other persona must never resume after a mode switch.
+    if (session.niche && session.niche !== botNiche()) return null;
+    return session;
   } catch (err) {
     console.error(`[DB] getInteractiveSession failed: ${errorMessage(err)}`);
     return null;
