@@ -88,8 +88,6 @@ const BOOKING_PATTERN =
   /\b(book|booking|appointment|reserve|slot|availability)\b/i;
 const SERVICE_MENTION_PATTERN =
   /\b(boarding|day ?care|grooming|pet taxi|taxi|cab|training|birthday|cleaning|consultation|implant|aligner|root canal|whitening|filling|extraction|check-?up)\b/i;
-/** Pure greeting only (e.g. "Hi", "hello!") — opens the service menu like a first message. */
-const GREETING_PATTERN = /^\s*(hi+|hello|hey+|namaste|good\s+(morning|afternoon|evening|day))\s*[!.]*\s*$/i;
 
 function sessionTitle(options: Array<{ id: string; title: string }>, id: string): string {
   return options.find((option) => option.id === id)?.title ?? id;
@@ -119,6 +117,8 @@ export interface IncomingMessage {
   from: string;
   text: string;
   interactive?: InteractiveSelection;
+  /** Non-text content (image/audio/video/document/sticker/location/...). */
+  media?: boolean;
 }
 
 async function handleStaffCommand(staffPhone: string, text: string): Promise<void> {
@@ -937,7 +937,8 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
   try {
     const phone = normalizePhone(message?.from);
     const text = String(message?.text ?? '').trim();
-    if (!phone || !text) return;
+    const isMedia = Boolean(message?.media);
+    if (!phone || (!text && !isMedia)) return;
     console.log(`[STEP 1] normalised sender: ${String(message?.from ?? '')} → ${phone}`);
 
     const staff = normalizePhone(staffWhatsapp());
@@ -995,11 +996,18 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       if (await handleInteractiveSelection(phone, message.interactive, interactiveSession)) return;
     }
     if (interactiveSession && !message.interactive) {
-      // If there is an existing session, but the user sent free text instead of clicking a button/list,
-      // check if it's a completely new message or if they are replying to the prompt.
-      // If they are answering text (like name), let handleInteractiveText handle it.
-      // Otherwise, if they just typed something else, clear the stale session and start fresh.
-      if (interactiveSession.step !== 'name_dog' && interactiveSession.step !== 'confirm') {
+      // If there is an existing session, but the user sent something other than
+      // a button/list tap, they are either answering a text prompt (name) or
+      // starting something new. Media never advances a text-capture step:
+      // re-prompt the current step instead of losing the booking.
+      if (isMedia) {
+        if (interactiveSession.step === 'name_dog' || interactiveSession.step === 'confirm') {
+          await rePromptStep(phone, interactiveSession);
+          return;
+        }
+        console.log(`[Interactive] clearing stale session for ${phone} on media message`);
+        clearInteractiveSession(phone);
+      } else if (interactiveSession.step !== 'name_dog' && interactiveSession.step !== 'confirm') {
         console.log(`[Interactive] clearing stale session for ${phone} on free text message`);
         clearInteractiveSession(phone);
       } else {
@@ -1007,16 +1015,12 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       }
     }
 
-    // Pure FAQs from returning users go to the AI; greetings, booking/enquiries
-    // and first messages open the interactive service menu instead.
-    if (
-      !isFirstMessage &&
-      !GREETING_PATTERN.test(text) &&
-      !BOOKING_PATTERN.test(text) &&
-      !SERVICE_MENTION_PATTERN.test(text)
-    ) {
-      // Fall through to the AI provider for general questions
-    } else {
+    // EVERY customer message opens the interactive menu — no AI chit-chat
+    // intercept, whatever they sent (greeting, question, photo, voice note…).
+    // The only messages that skip the menu are emergency / human-handoff
+    // requests, which keep the staff-alert path in STEP 4 below.
+    const needsHumanHelp = detectEmergency(text) || detectHumanHandoff(text);
+    if (!needsHumanHelp) {
       await startInteractiveBooking(
         phone,
         SERVICE_MENTION_PATTERN.test(text) ? text : '',

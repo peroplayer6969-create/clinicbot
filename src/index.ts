@@ -12,9 +12,18 @@ import {
 } from './db';
 import { sendReminders, startReminders } from './reminders';
 import { sendWeeklyReport, startReport } from './report';
-import { sendText } from './whatsapp';
 
-const NON_TEXT_REPLY = 'Please send your question as text, and our staff will follow up.';
+/** Content-bearing message types that open the interactive menu (like text). */
+const MEDIA_MENU_TYPES = [
+  'image',
+  'audio',
+  'video',
+  'document',
+  'sticker',
+  'location',
+  'contact',
+  'button',
+];
 
 function truncate(value: unknown, max = 2000): string {
   const text = String(value ?? '');
@@ -76,6 +85,10 @@ interface WAMessage {
   from?: string;
   type?: string;
   text?: { body?: string };
+  image?: { caption?: string };
+  video?: { caption?: string };
+  document?: { caption?: string };
+  button?: { text?: string };
   interactive?: {
     type?: string;
     button_reply?: { id?: string; title?: string };
@@ -155,8 +168,17 @@ export async function processWebhook(body: unknown): Promise<void> {
             `[Webhook] interactive ${selection.source}: id=${selection.id} title=${selection.title} prefix=${selection.prefix}`,
           );
           await handleMessage({ from, text: selection.title, interactive: selection });
-        } else if (['image', 'audio', 'video', 'document'].includes(type)) {
-          await sendText(from, NON_TEXT_REPLY);
+        } else if (MEDIA_MENU_TYPES.includes(type)) {
+          // Any content — photo, voice note, sticker, location… — opens the
+          // interactive service menu, same as a text message. (Reactions are
+          // emoji taps on existing messages, not composed messages: ignored.)
+          const caption =
+            message.image?.caption ??
+            message.video?.caption ??
+            message.document?.caption ??
+            message.button?.text ??
+            '';
+          await handleMessage({ from, text: caption, media: true });
         } else {
           // reactions, stickers, locations, buttons, system events
           console.log(`[Webhook] ignored non-question type: ${type}`);

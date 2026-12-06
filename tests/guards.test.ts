@@ -129,43 +129,28 @@ describe('production guards', () => {
     expect(mocks.generateDecision).not.toHaveBeenCalled();
   });
 
-  it('does not book an ambiguous confirmation', async () => {
+  it('does not book an ambiguous confirmation; opens the service menu instead', async () => {
     mocks.getOfferedSlots.mockReturnValue([{ date: '2027-01-10', time: '11:00' }]);
-    mocks.generateDecision.mockResolvedValue({
-      reply: 'OK',
-      needsHuman: false,
-      intent: 'booking',
-      booking: { date: '2027-01-10', time: '10:00', name: 'A' },
-    });
 
     await handleMessage({ from: PHONE, text: 'yes' });
 
     expect(mocks.bookSlot).not.toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
     expect(mocks.sendInteractiveList).toHaveBeenCalled();
     expect(mocks.saveInteractiveSession).toHaveBeenCalledWith(
       PHONE,
-      expect.objectContaining({ niche: 'clinic', step: 'date' }),
+      expect.objectContaining({ niche: 'clinic', step: 'service' }),
     );
   });
 
-  it('does not replace a normal pet FAQ answer with a booking question', async () => {
+  it('opens the pet service menu for any returning-user message instead of an AI FAQ answer', async () => {
     process.env.BOT_NICHE = 'pet_boarding';
-    mocks.generateDecision.mockResolvedValue({
-      reply: 'We offer day care, boarding, grooming and more!',
-      needsHuman: false,
-      intent: 'faq',
-      booking: null,
-      petBooking: {
-        petParentName: '', dogNameBreed: '', service: '', branch: '',
-        checkInDate: '', checkOutDate: '', notes: '', confirmed: false,
-      },
-    });
 
     await handleMessage({ from: PHONE, text: 'What services do you offer?' });
 
-    expect(String(mocks.sendText.mock.calls[0][1])).toBe(
-      'We offer day care, boarding, grooming and more!',
-    );
+    expect(mocks.sendInteractiveList).toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
     process.env.BOT_NICHE = 'clinic';
   });
 
@@ -240,66 +225,32 @@ describe('production guards', () => {
     process.env.BOT_NICHE = 'clinic';
   });
 
-  it('uses an interactive menu to ask only for missing fields', async () => {
+  it('opens the pet service menu for any text instead of AI field extraction', async () => {
     process.env.BOT_NICHE = 'pet_boarding';
-    mocks.generateDecision.mockResolvedValue({
-      reply: 'Sure.',
-      needsHuman: false,
-      intent: 'booking',
-      booking: null,
-      petBooking: {
-        petParentName: 'Kabir',
-        dogNameBreed: 'Kulfi Indie',
-        service: 'Grooming',
-        branch: '',
-        checkInDate: '',
-        checkOutDate: '',
-        notes: '',
-        confirmed: false,
-      },
-    });
 
     await handleMessage({ from: PHONE, text: 'which branch' });
 
-    expect(mocks.sendInteractiveButtons).toHaveBeenCalled();
+    expect(mocks.sendInteractiveList).toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
     expect(mocks.saveInteractiveSession).toHaveBeenCalledWith(
       PHONE,
       expect.objectContaining({
-        step: 'branch',
-        service: 'Pet Grooming',
-        petParentName: 'Kabir',
-        dogNameBreed: 'Kulfi Indie',
+        niche: 'pet_boarding',
+        step: 'service',
       }),
     );
     expect(mocks.sendText).not.toHaveBeenCalled();
     process.env.BOT_NICHE = 'clinic';
   });
 
-  it('uses text only for free-text fields such as name and breed', async () => {
+  it('opens the pet service menu instead of AI for an enquiry text', async () => {
     process.env.BOT_NICHE = 'pet_boarding';
-    mocks.generateDecision.mockResolvedValue({
-      reply: 'Sure.',
-      needsHuman: false,
-      intent: 'booking',
-      booking: null,
-      petBooking: {
-        petParentName: '',
-        dogNameBreed: '',
-        service: 'Pet Grooming',
-        branch: 'Kudlu',
-        checkInDate: '2026-12-10',
-        checkOutDate: '',
-        notes: '',
-        confirmed: false,
-      },
-    });
 
     await handleMessage({ from: PHONE, text: 'Hello, tell me about your pet services' });
 
-    const reply = String(mocks.sendText.mock.calls[0][1]);
-    expect(reply).toContain('Sure.');
-    expect(reply).toContain('Please reply like');
-    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(mocks.sendInteractiveList).toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
     expect(mocks.sendInteractiveButtons).not.toHaveBeenCalled();
     process.env.BOT_NICHE = 'clinic';
   });
@@ -320,13 +271,45 @@ describe('production guards', () => {
     process.env.BOT_NICHE = 'clinic';
   });
 
-  it('does not reopen the menu on later messages', async () => {
+  it('opens the service menu on any later message instead of AI chit-chat', async () => {
     mocks.getRecent.mockReturnValue([{ role: 'user', content: 'hello' }]);
 
     await handleMessage({ from: PHONE, text: 'how are you?' });
 
+    expect(mocks.sendInteractiveList).toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+  });
+
+  it('opens the service menu for media messages from returning users', async () => {
+    process.env.BOT_NICHE = 'clinic';
+    mocks.getRecent.mockReturnValue([{ role: 'user', content: 'hello' }]);
+
+    await handleMessage({ from: PHONE, text: '', media: true });
+
+    expect(mocks.sendInteractiveList).toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('re-prompts the current step for media during name capture', async () => {
+    process.env.BOT_NICHE = 'clinic';
+    mocks.getRecent.mockReturnValue([{ role: 'user', content: 'hello' }]);
+    mocks.getInteractiveSession.mockReturnValue({
+      niche: 'clinic',
+      step: 'name_dog',
+      service: 'Cleaning',
+      date: '2026-12-24',
+      time: '10:00',
+    });
+
+    await handleMessage({ from: PHONE, text: '', media: true });
+
+    // Re-prompt = summary confirm buttons again, not a fresh service menu.
+    expect(mocks.sendInteractiveButtons).toHaveBeenCalled();
     expect(mocks.sendInteractiveList).not.toHaveBeenCalled();
-    expect(mocks.sendText).toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    process.env.BOT_NICHE = 'clinic';
   });
 
   it('opens the service menu on a pure greeting from a returning user', async () => {
@@ -471,7 +454,7 @@ describe('production guards', () => {
     process.env.BOT_NICHE = 'clinic';
   });
 
-  it('silently ignores reactions and stickers', async () => {
+  it('ignores reactions but opens the menu for stickers', async () => {
     const payload = {
       object: 'whatsapp_business_account',
       entry: [
@@ -492,7 +475,12 @@ describe('production guards', () => {
 
     await processWebhook(payload);
 
+    // Reactions are emoji taps (ignored); stickers are composed content and
+    // go through handleMessage with media=true like any other message.
     expect(mocks.sendText).not.toHaveBeenCalled();
-    expect(mocks.handleMessage).not.toHaveBeenCalled();
+    expect(mocks.handleMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.handleMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ from: PHONE, media: true }),
+    );
   });
 });
