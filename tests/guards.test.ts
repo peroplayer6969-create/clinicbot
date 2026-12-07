@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   clearInteractiveSession: vi.fn(),
   sendInteractiveButtons: vi.fn(),
   sendInteractiveList: vi.fn(),
+  upsertLead: vi.fn(),
   getClinicInfo: vi.fn(),
   getRecent: vi.fn(),
 }));
@@ -52,7 +53,7 @@ vi.mock('../src/whatsapp', () => ({
 }));
 
 vi.mock('../src/sheets', () => ({
-  upsertLead: vi.fn(async () => ({ isNew: false, previousStatus: 'contacted' })),
+  upsertLead: mocks.upsertLead,
   getLead: vi.fn(async () => null),
   bookSlot: mocks.bookSlot,
   getFreeSlots: vi.fn(async () => []),
@@ -107,6 +108,7 @@ describe('production guards', () => {
     mocks.getInteractiveSession.mockReturnValue(null);
     mocks.sendInteractiveButtons.mockResolvedValue(true);
     mocks.sendInteractiveList.mockResolvedValue(true);
+    mocks.upsertLead.mockResolvedValue({ isNew: false, previousStatus: 'contacted' });
     mocks.appendPetBooking.mockResolvedValue(true);
     mocks.generateDecision.mockResolvedValue({
       reply: 'Hello!',
@@ -309,6 +311,24 @@ describe('production guards', () => {
     expect(mocks.sendInteractiveButtons).toHaveBeenCalled();
     expect(mocks.sendInteractiveList).not.toHaveBeenCalled();
     expect(mocks.generateDecision).not.toHaveBeenCalled();
+    process.env.BOT_NICHE = 'clinic';
+  });
+
+  it('after a confirmed booking, replies only with the call-us number', async () => {
+    process.env.BOT_NICHE = 'clinic';
+    mocks.upsertLead.mockResolvedValue({ isNew: false, previousStatus: 'booked' });
+    mocks.getClinicInfo.mockResolvedValue({ phone: '+91 91222 22222', services: 'Cleaning' });
+
+    await handleMessage({ from: PHONE, text: 'Thank you' });
+    await handleMessage({ from: PHONE, text: '', media: true });
+
+    expect(mocks.sendInteractiveList).not.toHaveBeenCalled();
+    expect(mocks.generateDecision).not.toHaveBeenCalled();
+    expect(mocks.bookSlot).not.toHaveBeenCalled();
+    expect(mocks.sendText).toHaveBeenCalledTimes(2);
+    expect(String(mocks.sendText.mock.calls[0][1])).toContain('already confirmed');
+    expect(String(mocks.sendText.mock.calls[0][1])).toContain('+91 91222 22222');
+    expect(String(mocks.sendText.mock.calls[1][1])).toContain('already confirmed');
     process.env.BOT_NICHE = 'clinic';
   });
 

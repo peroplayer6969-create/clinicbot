@@ -991,6 +991,17 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       return;
     }
 
+    // After a confirmed booking, no further message is entertained (no menu,
+    // no AI): every reply is just the call-us number for changes via staff.
+    if (leadInfo.previousStatus === 'booked') {
+      const contact = await clinicPhone();
+      const reply = `Your appointment is already confirmed. For any help or changes, please call us at ${contact}.`;
+      await sendText(phone, reply);
+      addMessage(phone, 'assistant', reply);
+      console.log(`[Booked] ${phone} messaged after confirmed booking; call-us reply sent`);
+      return;
+    }
+
     const interactiveSession = getInteractiveSession(phone);
     if (message.interactive) {
       if (await handleInteractiveSelection(phone, message.interactive, interactiveSession)) return;
@@ -1090,9 +1101,9 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
 
     let reply = String(decision.reply || '').trim() || holdingReply();
     let skipReplySend = false;
-    // Once the bot has answered, the lead is no longer just "new"; keep a
-    // confirmed booking intact unless this message changes it.
-    let status: LeadStatus = leadInfo.previousStatus === 'booked' ? 'booked' : 'contacted';
+    // Booked leads already returned above with the call-us reply, so any
+    // lead reaching STEP 5 is simply "contacted" (unless changed below).
+    let status: LeadStatus = 'contacted';
 
     if (botNiche() === 'pet_boarding') {
       const petResult = await processPetFlow(phone, decision);
