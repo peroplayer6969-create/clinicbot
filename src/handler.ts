@@ -64,7 +64,7 @@ const OFFTOPIC_PATTERN =
   /\b(weather|trivia|general knowledge|essay|homework|recipe|joke|code|programming|javascript|python|math|capital of|president of|write me a|write an)\b/i;
 const AGGRESSION_PATTERN = /\b(aggressive|aggression|biting|bite|attack)\b/i;
 const OPT_OUT_REPLY =
-  'You have been opted out of automated replies. Call us directly if you need anything.';
+  "You've been opted out of automated replies. 😊 Call us directly if you need anything — we're happy to help!";
 
 const PET_SERVICE_OPTIONS = [
   { id: 'svc_dog_boarding', title: 'Dog Boarding (Cage-free)' },
@@ -157,7 +157,7 @@ async function handoffContact(): Promise<string> {
 
 function stopAndRedirect(phone: string, clinic: string): string {
   setPaused(phone, true);
-  return `For further questions, please call us directly at ${clinic}.`;
+  return `For anything else, please call us directly at ${clinic} — we're happy to help!`;
 }
 
 /** Returns true when we already sent the one warning and paused the patient. */
@@ -188,9 +188,9 @@ function isOfftopic(text: string, decision: AiDecision): boolean {
 
 const PET_FIELD_QUESTIONS: Record<string, string> = {
   petParentName: "What's your name?",
-  dogNameBreed: "What's your dog's name & breed?",
-  service: 'Which service — day care, boarding, grooming, pet taxi, training or a birthday celebration?',
-  branch: 'Which branch, HSR Layout or Kudlu?',
+  dogNameBreed: "And what's your dog's name & breed? 🐶",
+  service: 'Which service would you like — day care, boarding, grooming, pet taxi, training or a birthday celebration?',
+  branch: 'And which branch works best for you — HSR Layout or Kudlu?',
   checkInDate: 'What check-in date works for you?',
   checkOutDate: 'And what check-out date?',
   notes: 'Any special requests like Pet Taxi pickup, diet or medications?',
@@ -207,7 +207,7 @@ function petQuestionFor(missing: string[]): string {
     'checkOutDate',
     'notes',
   ].filter((field) => missing.includes(field));
-  if (!ordered.length) return 'Could you tell me a bit more?';
+  if (!ordered.length) return 'Could you tell me a little more? 😊';
   return ordered
     .slice(0, 2)
     .map((field) => PET_FIELD_QUESTIONS[field])
@@ -217,7 +217,7 @@ function petQuestionFor(missing: string[]): string {
 /** Warm AI answer first, with the practical example appended exactly once. */
 function petDetailPrompt(decision: AiDecision, fallback: string): string {
   const aiReply = String(decision.reply ?? '').trim();
-  const example = 'Please reply like: "Prakash, Husky Simba".';
+  const example = 'Just reply like: "Prakash, Husky Simba".';
   if (!aiReply || aiReply === holdingReply()) return `${fallback} ${example}`;
   return `${aiReply}\n\n${example}`;
 }
@@ -277,7 +277,7 @@ async function notifyStaffBooking(phone: string, booking: PetBooking): Promise<v
 
 async function sendPetServiceMenu(
   phone: string,
-  bodyText = 'What service would you like for your pet?',
+  bodyText = '🐾 Welcome! What service can we do for your pet today?',
 ): Promise<void> {
   await sendInteractiveList(phone, bodyText, 'View Services', [
     { title: 'Services', rows: PET_SERVICE_OPTIONS },
@@ -286,14 +286,14 @@ async function sendPetServiceMenu(
 }
 
 async function sendBranchButtons(phone: string): Promise<void> {
-  await sendInteractiveButtons(phone, 'Which branch do you prefer?', BRANCH_OPTIONS);
+  await sendInteractiveButtons(phone, 'Lovely choice! 😊 Which branch would you prefer?', BRANCH_OPTIONS);
   console.log(`[Interactive] branch buttons sent to ${phone}`);
 }
 
 async function sendDateList(
   phone: string,
   label = 'Pick Check-in Date',
-  bodyText = 'Choose an available date',
+  bodyText = 'Pick a date that works for you 👇',
 ): Promise<void> {
   const freeSlots = await getFreeSlots(50);
   const uniqueDates = [...new Set(freeSlots.map((slot) => slot.date))];
@@ -347,7 +347,9 @@ export function clinicFeeLine(info: ClinicInfo, service: string): string {
 async function sendClinicDateList(phone: string, service?: string): Promise<void> {
   const info = service ? await getClinicInfo().catch((): ClinicInfo => ({})) : ({} as ClinicInfo);
   const feeLine = service ? clinicFeeLine(info, service) : '';
-  const bodyText = feeLine ? `${feeLine}.\nChoose an available date` : 'Choose an available date';
+  const bodyText = feeLine
+    ? `${feeLine}. 💙\nPick a date that works for you 👇`
+    : 'Great choice! 😊 Pick a date that works for you 👇';
   await sendDateList(phone, 'Pick Date', bodyText);
 }
 
@@ -364,7 +366,7 @@ async function sendTimeList(phone: string, date: string): Promise<void> {
   if (rows.length === 0) {
     rows.push({ id: 'time_none', title: 'No slots free on this date' });
   }
-  await sendInteractiveList(phone, `Available times for ${date}`, 'Pick Time', [{ title: 'Free Slots', rows }]);
+  await sendInteractiveList(phone, `Here are the free times on ${date} — pick one that suits you 👇`, 'Pick Time', [{ title: 'Free Slots', rows }]);
   console.log(`[Interactive] time list sent to ${phone} with ${freeSlots.length} free slots for ${date}`);
 }
 
@@ -378,7 +380,7 @@ async function sendSummaryConfirm(phone: string, summary: string): Promise<void>
 
 async function sendClinicServiceMenu(
   phone: string,
-  bodyText = 'Which service do you need?',
+  bodyText = '😊 Welcome! Which service can we help you with today?',
 ): Promise<void> {
   const info = await getClinicInfo().catch((): ClinicInfo => ({}));
   const services = String(info.services ?? '')
@@ -402,7 +404,7 @@ async function rePromptStep(phone: string, session: InteractiveSession): Promise
     if (session.step === 'branch') return sendBranchButtons(phone);
     if (session.step === 'date') return sendDateList(phone);
     if (session.step === 'name_dog') {
-      await sendText(phone, 'Please send your name and your dog’s name & breed, e.g. "Prakash, Husky Simba".');
+      await sendText(phone, 'Almost there! 😊 Please share your name and your dog’s name & breed, e.g. "Prakash, Husky Simba".');
       return;
     }
     if (session.step === 'time') return sendTimeList(phone, session.date ?? '');
@@ -411,7 +413,7 @@ async function rePromptStep(phone: string, session: InteractiveSession): Promise
     if (session.step === 'date') return sendClinicDateList(phone, session.service);
     if (session.step === 'time') return sendTimeList(phone, session.date ?? '');
   }
-  await sendSummaryConfirm(phone, 'Please confirm or choose Edit Details.');
+  await sendSummaryConfirm(phone, 'Everything look good? 😊 Please confirm, or tap Edit Details to change something.');
 }
 
 async function startInteractiveBooking(
@@ -452,19 +454,19 @@ async function startInteractiveBooking(
     `[Interactive] started ${niche} booking session for ${phone} step=${session.step} service=${service || '(none)'}`,
   );
   const welcomePet =
-    'Welcome to Second Home Dog Boarding! 🐾 What service would you like for your pet?';
-  const welcomeClinic = 'Welcome! Which service would you like to book?';
+    'Welcome to Second Home Dog Boarding! 🐾 So happy to see you — what service can we do for your pet today?';
+  const welcomeClinic = 'Welcome! 😊 Which service can we help you book today?';
 
   if (niche === 'pet_boarding') {
     if (service) {
-      if (welcome) await sendText(phone, `Welcome to Second Home Dog Boarding! 🐾`);
+      if (welcome) await sendText(phone, `Welcome to Second Home Dog Boarding! 🐾 Great to see you!`);
       await sendBranchButtons(phone);
     } else {
       await sendPetServiceMenu(phone, welcome ? welcomePet : undefined);
     }
   } else {
     if (service) {
-      if (welcome) await sendText(phone, 'Welcome! Let us pick a date for your appointment.');
+      if (welcome) await sendText(phone, "Welcome! 😊 Let's pick a date for your appointment.");
       await sendClinicDateList(phone, service);
     } else {
       await sendClinicServiceMenu(phone, welcome ? welcomeClinic : undefined);
@@ -474,7 +476,7 @@ async function startInteractiveBooking(
 
 async function handlePetConfirm(phone: string, session: InteractiveSession): Promise<void> {
   if (!session.petParentName || !session.dogNameBreed) {
-    await sendText(phone, 'Please send your name and your dog’s name & breed first.');
+    await sendText(phone, 'Just one last thing! 😊 Please send your name and your dog’s name & breed first.');
     return;
   }
   const booking: PetBooking = {
@@ -500,7 +502,7 @@ async function handlePetConfirm(phone: string, session: InteractiveSession): Pro
   });
   if (!written) {
     console.error(`[Interactive] pet booking write failed for ${phone}`);
-    await sendText(phone, 'Your booking could not be saved just now. Our team will confirm shortly.');
+    await sendText(phone, "Oh no, something hiccuped our side 🙈 Your booking hasn't been saved yet — our team will confirm with you shortly.");
     return;
   }
   clearInteractiveSession(phone);
@@ -509,24 +511,24 @@ async function handlePetConfirm(phone: string, session: InteractiveSession): Pro
   console.log(`[Interactive] pet booking confirmed for ${phone} service=${booking.service}`);
   await sendText(
     phone,
-    `All set! ${booking.service} for ${booking.dogNameBreed} at ${booking.branch}, check-in ${booking.checkInDate}. See you soon! Woof!`,
+    `🎉 All set! ${booking.service} for ${booking.dogNameBreed} at ${booking.branch}, check-in ${booking.checkInDate}. We can't wait to see you both! Woof! 🐾`,
   );
 }
 
 async function handleClinicConfirm(phone: string, session: InteractiveSession): Promise<void> {
   if (!session.petParentName) {
-    await sendText(phone, 'What is your name for the appointment?');
+    await sendText(phone, "Lovely! 😊 What's your full name for the appointment?");
     return;
   }
   const targetDate = session.date ?? '';
   const targetTime = session.time ?? '';
   if (!targetDate || !targetTime) {
-    await sendText(phone, 'Please select a valid date and time.');
+    await sendText(phone, 'Oops — looks like a date or time was missed 🙈 Please pick a date and time to continue.');
     return;
   }
   const booked = await bookSlot(targetDate, targetTime, phone, session.petParentName);
   if (!booked) {
-    await sendText(phone, 'That slot was just taken. Please pick another time.');
+    await sendText(phone, 'Oh no, that time was just snapped up! 🙈 Please pick another time that works for you.');
     await sendTimeList(phone, targetDate);
     return;
   }
@@ -540,7 +542,7 @@ async function handleClinicConfirm(phone: string, session: InteractiveSession): 
     const sent = await sendText(staff, alertText);
     console.log(`[Staff] clinic booking alert to ${staff}: ${sent ? 'sent' : 'failed'}`);
   }
-  const parts = [`Your appointment is confirmed for ${targetDate} at ${targetTime}.`];
+  const parts = [`🎉 Your appointment is confirmed for ${targetDate} at ${targetTime}. We look forward to seeing you!`];
   if (info.clinic_name) parts.push(info.clinic_name);
   if (info.address) parts.push(info.address);
   console.log(`[Interactive] clinic booking confirmed for ${phone} ${targetDate} ${targetTime}`);
@@ -561,8 +563,8 @@ async function handleInteractiveSelection(
       console.log(`[Interactive] stale tap ignored: ${selection.id}`);
       const message =
         selection.prefix === 'confirm'
-          ? 'This booking is already confirmed. Please contact our team if you need to change it.'
-          : 'Please type "book" to start a new booking.';
+          ? "Your booking is already confirmed 🎉 For any changes, please call our team — they'll be happy to help."
+          : 'Let\'s get you booked in! 😊 Please type "book" to start a new booking.';
       await sendText(phone, message);
       return true;
     }
@@ -590,7 +592,7 @@ async function handleInteractiveSelection(
           : `${session.service ?? 'service'} on ${session.date ?? 'date'}, ${session.time ?? 'time'}`;
       await sendText(
         phone,
-        `Current details: ${current}. What would you like to change — service, branch, date, or pet details?`,
+        `Sure, no problem! 😊 Here's what we have so far: ${current}. What would you like to change — service, branch, date, or pet details?`,
       );
       return true;
     }
@@ -623,7 +625,7 @@ async function handleInteractiveSelection(
       saveInteractiveSession(phone, session);
       await sendText(
         phone,
-        `Great, ${session.service} at ${session.branch} on ${session.date} selected! Please send your name and your dog’s name & breed, e.g. "Prakash, Husky Simba".`,
+        `Perfect choice! 😊 ${session.service} at ${session.branch} on ${session.date} it is. Now please share your name and your dog’s name & breed, e.g. "Prakash, Husky Simba".`,
       );
       return true;
     }
@@ -646,7 +648,7 @@ async function handleInteractiveSelection(
       session.time = selection.value || selection.id.replace('time_', '');
       session.step = 'name_dog';
       saveInteractiveSession(phone, session);
-      await sendText(phone, 'What is your full name for the appointment?');
+      await sendText(phone, "Great pick! 😊 What's your full name for the appointment?");
       return true;
     }
   }
@@ -670,11 +672,11 @@ async function handleInteractiveText(
       saveInteractiveSession(phone, session);
       await sendSummaryConfirm(
         phone,
-        `Please confirm: ${session.service ?? 'Appointment'} on ${session.date ?? ''}, ${session.time ?? ''} for ${session.petParentName}.`,
+        `Almost done! ✅ Please confirm your appointment: ${session.service ?? 'Appointment'} on ${session.date ?? ''} at ${session.time ?? ''} for ${session.petParentName}.`,
       );
       return true;
     }
-    await sendText(phone, 'Please provide your full name for the appointment.');
+    await sendText(phone, "I didn't quite catch that 🙈 What's your full name for the appointment?");
     return true;
   }
 
@@ -695,7 +697,7 @@ async function handleInteractiveText(
       saveInteractiveSession(phone, session);
       await sendSummaryConfirm(
         phone,
-        `Please confirm: ${session.service ?? 'Pet service'} for ${session.dogNameBreed} at ${session.branch ?? 'HSR Layout'}, check-in ${session.date ?? ''} under ${session.petParentName}.`,
+        `Almost done! ✅ Please confirm: ${session.service ?? 'Pet service'} for ${session.dogNameBreed} at ${session.branch ?? 'HSR Layout'}, check-in ${session.date ?? ''} under ${session.petParentName}.`,
       );
       return true;
     }
@@ -995,7 +997,7 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
     // no AI): every reply is just the call-us number for changes via staff.
     if (leadInfo.previousStatus === 'booked') {
       const contact = await clinicPhone();
-      const reply = `Your appointment is already confirmed. For any help or changes, please call us at ${contact}.`;
+      const reply = `Your appointment is already confirmed 🎉 For any help or changes, please call us at ${contact} — we're happy to help!`;
       await sendText(phone, reply);
       addMessage(phone, 'assistant', reply);
       console.log(`[Booked] ${phone} messaged after confirmed booking; call-us reply sent`);
@@ -1069,7 +1071,7 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
     if (handoffRequested) {
       const contact = await handoffContact();
       decision = {
-        reply: `Please call ${contact}. Our team has been alerted and will follow up.`,
+        reply: `I'm sorry you're dealing with this — please call ${contact} right away. Our team has been alerted and will follow up.`,
         needsHuman: true,
         intent: 'other',
         booking: null,
@@ -1127,7 +1129,7 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
       );
 
       if (!name) {
-        reply = 'What is your name for the appointment?';
+        reply = "Lovely! 😊 What's your full name for the appointment?";
       } else if (!explicitlyOffered) {
         saveInteractiveSession(phone, { niche: 'clinic', step: 'date', petParentName: name });
         await sendDateList(phone, 'Pick Date');
@@ -1139,7 +1141,7 @@ export async function handleMessage(message: IncomingMessage): Promise<void> {
 
         if (booked) {
           const info = await getClinicInfo().catch((): ClinicInfo => ({}));
-          const confirmation = [`Your appointment is confirmed for ${date} at ${time}.`];
+          const confirmation = [`🎉 Your appointment is confirmed for ${date} at ${time}. We look forward to seeing you!`];
           if (info.clinic_name) confirmation.push(info.clinic_name);
           if (info.address) confirmation.push(info.address);
           reply = confirmation.join('\n');

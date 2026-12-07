@@ -60,14 +60,14 @@ export const CLINIC_OFFTOPIC_REPLY =
 export const CLINIC_HANDOFF_RULE =
   'If the user asks to speak to a human/staff member, or asks an urgent or medical question, give the clinic phone number from CLINIC DATA and set needsHuman=true so staff can follow up.';
 
-const HOLDING_REPLY = 'Thanks for your message — our clinic staff will reply shortly.';
+const HOLDING_REPLY = 'Thanks so much for messaging us! 😊 Our clinic staff will reply shortly.';
 const EMERGENCY_PATTERN = /\b(pain|bleeding|swelling|fever|accident|emergency)\b/i;
 const VALID_INTENTS: Intent[] = ['faq', 'booking', 'reschedule', 'cancel', 'other'];
 
 /** Fallback text follows the active persona. */
 export function holdingReply(): string {
   return botNiche() === 'pet_boarding'
-    ? 'Thanks for your message — our pet-care team will reply shortly.'
+    ? 'Thanks so much for messaging us! 🐾 Our pet-care team will reply shortly.'
     : HOLDING_REPLY;
 }
 
@@ -132,7 +132,7 @@ export function buildClinicSystemPrompt(
 
   return [
     'You are the friendly WhatsApp receptionist for a dental clinic.',
-    'Reply in the same language as the patient (English or Hinglish). Keep replies short, friendly and suitable for WhatsApp. Do not use markdown formatting.',
+    'Reply in the same language as the patient (English or Hinglish). Keep replies short, warm and conversational — like a friendly receptionist welcoming a patient — and suitable for WhatsApp. Do not use markdown formatting.',
     '',
     `CLINIC DATA (the ONLY source of facts):\n${clinicLines || '(no clinic data provided)'}`,
     '',
