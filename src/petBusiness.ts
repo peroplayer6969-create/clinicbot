@@ -4,6 +4,7 @@
  * fallback when those tabs are missing or empty. The original dental-clinic
  * facts remain in the Sheet and `buildClinicSystemPrompt()` for clinic mode.
  */
+import { formatAED } from './config';
 import type { PetBusinessInfo } from './sheets';
 
 /** Meta WhatsApp Business Policy 4.7 — stay strictly within the business scope. */
@@ -41,7 +42,7 @@ export const PET_BUSINESS = {
     },
   ] as PetBranch[],
   services: [
-    'Pet Day Care — Half Day (<12 hours) ₹600; Full Day (24 hours) ₹1,000 (playtime, home-style food, walks; varies from dog to dog)',
+    'Pet Day Care — Half Day (<12 hours) AED 600; Full Day (24 hours) AED 1,000 (playtime, home-style food, walks; varies from dog to dog)',
     'Overnight Dog Boarding — cage-free & leash-free AC home, 24/7 caretakers, walks, tick checks, daily video updates; exact rate confirmed by team based on breed & stay duration',
     'Pet Grooming — bathing, hair trimming, nail care; exact quote depends on breed',
     'Pet Taxi / Cab — pickup & drop-off for vet visits, daycare, grooming or boarding; quote depends on distance',
@@ -79,6 +80,14 @@ export function petBusinessText(): string {
   ].join('\n');
 }
 
+/** Replace any rupee markings in free-text sheet data with AED for display. */
+function toAED(text: string): string {
+  return String(text ?? '')
+    .replace(/₹\s*/g, 'AED ')
+    .replace(/\bRs\.?\s*/gi, 'AED ')
+    .replace(/\bINR\s*/gi, 'AED ');
+}
+
 /** Render Sheet-backed business facts for the Gemini system prompt. */
 export function formatPetBusinessInfo(info: PetBusinessInfo): string {
   const get = (key: string, fallback = ''): string => info.info[key]?.trim() || fallback;
@@ -95,9 +104,9 @@ export function formatPetBusinessInfo(info: PetBusinessInfo): string {
   const services = info.services.length
     ? info.services
         .map((service) => {
-          const price = service.price ? ` | Price: ${service.price}` : '';
-          const quote = service.quoteNote ? ` | Quote: ${service.quoteNote}` : '';
-          return `- ${service.serviceName}: ${service.details}${price}${quote}`;
+          const price = service.price ? ` | Price: ${formatAED(service.price)}` : '';
+          const quote = service.quoteNote ? ` | Quote: ${toAED(service.quoteNote)}` : '';
+          return `- ${service.serviceName}: ${toAED(service.details)}${price}${quote}`;
         })
         .join('\n')
     : '(no services listed)';

@@ -15,7 +15,7 @@ function sentBody(mock: ReturnType<typeof vi.fn>): any {
 
 describe('interactive webhook parsing', () => {
   it('maps id prefixes cleanly', () => {
-    expect(parseInteractiveId('svc_day_care_full', 'Day Care - Full (₹1,000)', 'list')).toMatchObject({
+    expect(parseInteractiveId('svc_day_care_full', 'Daycare Full (AED 1,000)', 'list')).toMatchObject({
       prefix: 'svc',
       value: 'day_care_full',
       source: 'list',

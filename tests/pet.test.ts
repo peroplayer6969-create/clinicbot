@@ -21,7 +21,8 @@ describe('pet_boarding mode', () => {
     expect(prompt).toContain('Second Home Dog Boarding And Grooming');
     expect(prompt).toContain('HSR Layout');
     expect(prompt).toContain('Kudlu');
-    expect(prompt).toContain('₹600');
+    expect(prompt).toContain('AED 600');
+    expect(prompt).not.toContain('₹');
     expect(prompt).toContain('cage-free');
     expect(prompt).not.toContain('dental clinic');
   });
@@ -57,7 +58,9 @@ describe('pet_boarding mode', () => {
     const prompt = buildSystemPrompt({}, [], [], info);
     expect(prompt).toContain('Edited Boarding Home');
     expect(prompt).toContain('Edited Branch');
-    expect(prompt).toContain('₹999');
+    // Sheet price entered in rupees is restamped to AED for display.
+    expect(prompt).toContain('AED 999');
+    expect(prompt).not.toContain('₹999');
     expect(prompt).toContain('+91 99999 99999');
   });
 

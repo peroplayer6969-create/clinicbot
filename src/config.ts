@@ -32,3 +32,20 @@ export function botNiche(): 'clinic' | 'pet_boarding' {
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+
+/**
+ * Format a price for customers in UAE dirhams, e.g. 35000 -> AED 35,000.
+ * Any existing currency prefix (₹, Rs, INR, AED, Dh…) is stripped first,
+ * so stale values in the Sheets still display in AED.
+ */
+export function formatAED(value: string): string {
+  const raw = String(value ?? '')
+    .trim()
+    .replace(/^(₹|Rs\.?|INR|AED|د\.?إ|Dh|Dhs)\s*/i, '');
+  if (!raw) return '';
+  const numeric = raw.replace(/,/g, '');
+  if (/^\d+(\.\d+)?$/.test(numeric)) {
+    return `AED ${Number(numeric).toLocaleString('en-US')}`;
+  }
+  return `AED ${raw}`;
+}

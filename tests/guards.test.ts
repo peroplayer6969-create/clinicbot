@@ -383,7 +383,7 @@ describe('production guards', () => {
     process.env.BOT_NICHE = 'clinic';
   });
 
-  it('shows the service fee in INR with the date picker', async () => {
+  it('shows the service fee in AED (UAE dirhams) with the date picker', async () => {
     process.env.BOT_NICHE = 'clinic';
     mocks.getClinicInfo.mockResolvedValue({
       phone: '912222222222',
@@ -407,15 +407,17 @@ describe('production guards', () => {
 
     expect(mocks.sendInteractiveList).toHaveBeenCalledWith(
       PHONE,
-      expect.stringContaining('General consultation fee is ₹300'),
+      expect.stringContaining('General consultation fee is AED 300'),
       'Pick Date',
       expect.anything(),
     );
-    expect(handler.formatINR('35000')).toBe('₹35,000');
-    expect(handler.formatINR('₹800')).toBe('₹800');
+    expect(handler.formatAED('35000')).toBe('AED 35,000');
+    // Stale rupee values in the Sheet are restamped as AED, never shown as ₹.
+    expect(handler.formatAED('₹800')).toBe('AED 800');
+    expect(handler.formatAED('Rs. 1,00,000')).toBe('AED 100,000');
     expect(
       handler.clinicFeeLine({ fees_implant: '35000' }, 'implants'),
-    ).toBe('Implants fee is ₹35,000');
+    ).toBe('Implants fee is AED 35,000');
     expect(handler.clinicFeeLine({ fees_implant: '35000' }, 'whitening')).toBe('');
     process.env.BOT_NICHE = 'clinic';
   });

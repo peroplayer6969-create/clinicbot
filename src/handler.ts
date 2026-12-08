@@ -10,7 +10,9 @@ import {
   type AiDecision,
   type PetBooking,
 } from './ai';
-import { botNiche, errorMessage, optionalEnv, staffWhatsapp } from './config';
+import { botNiche, errorMessage, formatAED, optionalEnv, staffWhatsapp } from './config';
+
+export { formatAED };
 import {
   addMessage,
   clearInteractiveSession,
@@ -68,8 +70,8 @@ const OPT_OUT_REPLY =
 
 const PET_SERVICE_OPTIONS = [
   { id: 'svc_dog_boarding', title: 'Dog Boarding (Cage-free)' },
-  { id: 'svc_day_care_half', title: 'Day Care - Half (₹600)' },
-  { id: 'svc_day_care_full', title: 'Day Care - Full (₹1,000)' },
+  { id: 'svc_day_care_half', title: 'Daycare Half (AED 600)' },
+  { id: 'svc_day_care_full', title: 'Daycare Full (AED 1,000)' },
   { id: 'svc_grooming', title: 'Pet Grooming' },
   { id: 'svc_pet_taxi', title: 'Pet Taxi / Cab' },
   { id: 'svc_training', title: 'Dog Training' },
@@ -229,8 +231,8 @@ export function normalizePetService(value: string): string {
   const exact = PET_SERVICE_OPTIONS.find((option) => option.title.toLowerCase() === text);
   if (exact) return exact.title;
   if (/board|stay|overnight/.test(text)) return 'Dog Boarding (Cage-free)';
-  if (/half/.test(text)) return 'Day Care - Half (₹600)';
-  if (/day ?care|full/.test(text)) return 'Day Care - Full (₹1,000)';
+  if (/half/.test(text)) return 'Daycare Half (AED 600)';
+  if (/day ?care|full/.test(text)) return 'Daycare Full (AED 1,000)';
   if (/groom|bath|trim|nail/.test(text)) return 'Pet Grooming';
   if (/taxi|cab|pickup|drop/.test(text)) return 'Pet Taxi / Cab';
   if (/train|sociali/.test(text)) return 'Dog Training';
@@ -311,16 +313,7 @@ async function sendDateList(
   console.log(`[Interactive] date list sent to ${phone} with ${rows.length} dates from Slots tab`);
 }
 
-/** Format a fee value from the Clinic sheet as INR, e.g. 35000 -> ₹35,000. */
-export function formatINR(value: string): string {
-  const raw = String(value ?? '').trim().replace(/^(₹|Rs\.?|INR)\s*/i, '');
-  if (!raw) return '';
-  const numeric = raw.replace(/,/g, '');
-  if (/^\d+(\.\d+)?$/.test(numeric)) {
-    return `₹${Number(numeric).toLocaleString('en-IN')}`;
-  }
-  return `₹${raw}`;
-}
+/** Fees are shown in UAE dirhams (AED); see formatAED in config.ts. */
 
 /**
  * Fee line for a clinic service, matched against `fees_<service>` keys in the
@@ -337,7 +330,7 @@ export function clinicFeeLine(info: ClinicInfo, service: string): string {
     const suffix = k.slice('fees_'.length).replace(/_/g, ' ');
     if (lower.includes(suffix) || suffix.includes(lower)) {
       const label = svc.charAt(0).toUpperCase() + svc.slice(1);
-      return `${label} fee is ${formatINR(String(value))}`;
+      return `${label} fee is ${formatAED(String(value))}`;
     }
   }
   return '';

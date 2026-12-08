@@ -92,10 +92,10 @@ Create a Spreadsheet with exactly these three tabs (case-sensitive names).
 | `clinic_name` | Smile Dental Clinic |
 | `address` | 123 Main Street, Bengaluru |
 | `timings` | Mon–Sat 10:00–19:00 |
-| `fees_consultation` | ₹300 |
-| `fees_cleaning` | ₹800 |
-| `fees_implant` | ₹25,000 |
-| `fees_aligner` | ₹60,000 |
+| `fees_consultation` | AED 300 |
+| `fees_cleaning` | AED 800 |
+| `fees_implant` | AED 25,000 |
+| `fees_aligner` | AED 60,000 |
 | `services` | Cleaning, Fillings, Implants, Aligners |
 | `phone` | +91 91222 22222 |
 | `staff_whatsapp` | +91 99000 00001 |
